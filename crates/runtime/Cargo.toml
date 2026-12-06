@@ -1,0 +1,15 @@
+[package]
+name = "arknights-runtime"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+arknights-frame-ops = { path = "../frame-ops" }
+arknights-observe = { path = "../observe" }
+arknights-plan = { path = "../plan" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+arknights-frame-win32 = { path = "../frame-win32" }

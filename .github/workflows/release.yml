@@ -1,0 +1,87 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build and publish (v*)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: arknights-mcp-windows-x86_64.zip
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            archive: arknights-mcp-linux-x86_64-musl.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check version tag
+        shell: bash
+        run: '[[ "$TAG" == v* ]] && git check-ref-format "refs/tags/$TAG"'
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --locked --release -p arknights-mcp --target ${{ matrix.target }}
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+      - name: Assemble distribution
+        shell: bash
+        run: |
+          mkdir -p dist/docs
+          cp README.md README.zh-CN.md LICENSE THIRD-PARTY-NOTICES.md dist/
+          cp docs/MCP_USAGE.md dist/docs/
+          cp target/${{ matrix.target }}/release/arknights-mcp${{ runner.os == 'Windows' && '.exe' || '' }} dist/
+      - if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist/* -DestinationPath ${{ matrix.archive }}
+      - if: runner.os == 'Linux'
+        run: tar -czf ${{ matrix.archive }} -C dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - working-directory: dist
+        run: sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt

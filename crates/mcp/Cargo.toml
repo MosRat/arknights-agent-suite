@@ -1,0 +1,32 @@
+[package]
+name = "arknights-mcp"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description.workspace = true
+readme.workspace = true
+
+[features]
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc"]
+
+[dependencies]
+mimalloc = { version = "0.1", default-features = false, optional = true }
+arknights-runtime = { path = "../runtime" }
+arknights-observe = { path = "../observe" }
+arknights-plan = { path = "../plan" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Cryptography",
+    "Win32_System_LibraryLoader", "Win32_System_Time", "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+arknights-frame-win32 = { path = "../frame-win32" }
+arknights-frame-ops = { path = "../frame-ops" }
+
+[dev-dependencies]
+arknights-frame-ops = { path = "../frame-ops" }
+png = "0.18"

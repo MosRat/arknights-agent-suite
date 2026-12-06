@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/frame-ops", "crates/frame-win32", "crates/plan", "crates/observe", "crates/runtime", "crates/mcp"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+description = "Arknights observation, replay and MCP tools"
+readme = "README.md"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+

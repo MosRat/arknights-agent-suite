@@ -1,0 +1,14 @@
+[package]
+name = "arknights-frame-win32"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+arknights-frame-ops = { path = "../frame-ops" }
+
+[target.'cfg(windows)'.dependencies]
+arknights-frame-ops = { path = "../frame-ops" }
+serde_json.workspace = true
+winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_Input_Touch", "Win32_UI_WindowsAndMessaging"] }
