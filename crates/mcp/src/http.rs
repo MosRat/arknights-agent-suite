@@ -453,6 +453,7 @@ pub fn serve_http<F: SessionFactory<dyn SessionHandle + Send> + Send + 'static>(
                     }
                     Ok(())
                 })();
+                drop(listener);
                 service.stop.store(true, Ordering::Release);
                 service.interrupt.lock().unwrap().request();
                 for socket in clients.iter().filter_map(Weak::upgrade) {

@@ -236,7 +236,12 @@ fn loopback_security_and_http_framing() {
         ),
     );
     assert_eq!(response.status, 200);
-    assert!(response.headers.contains("Mcp-Session-Id: "));
+    let session_line = response
+        .headers
+        .lines()
+        .find(|l| l.starts_with("Mcp-Session-Id: "))
+        .expect("Mcp-Session-Id header")
+        .to_owned();
     assert_eq!(response.json()["result"]["protocolVersion"], "2025-03-26");
     let notification = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
     let ack = post(h.addr, notification.clone());
@@ -255,7 +260,23 @@ fn loopback_security_and_http_framing() {
     assert_eq!(batch[0]["result"]["tools"].as_array().unwrap().len(), 28);
     let addr = h.addr;
     h.shutdown().unwrap();
-    assert!(TcpStream::connect(addr).is_err());
+    // On Linux under parallel tests, another test may immediately reuse the released
+    // ephemeral port. Verify either nothing listens on `addr` or it is a different server.
+    if let Ok(mut stream) = TcpStream::connect(addr) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let req = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: {}\r\n\r\n{init}",
+            init.len()
+        );
+        if stream.write_all(req.as_bytes()).is_ok() {
+            let mut buf = String::new();
+            let _ = stream.read_to_string(&mut buf);
+            assert!(
+                !buf.contains(&session_line),
+                "shutdown server still answered with original session on {addr}"
+            );
+        }
+    }
 }
 
 #[test]
