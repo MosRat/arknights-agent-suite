@@ -64,7 +64,7 @@ fn native_stdio_is_exclusively_json_rpc_even_on_bad_input() {
         }
     }
     assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 25);
     let validation: Value =
         serde_json::from_str(lines[2]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(validation["valid"], true);

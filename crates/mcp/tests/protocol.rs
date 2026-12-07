@@ -183,7 +183,7 @@ fn complete_stdio_session_records_exports_restarts_and_replays() {
             assert_eq!(c.rpc("ping", json!({})), json!({}));
             let catalog = c.rpc("tools/list", json!({}));
             let tools = catalog["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 20);
+            assert_eq!(tools.len(), 25);
             for t in tools {
                 assert!(
                     t["description"].is_string()
@@ -196,7 +196,7 @@ fn complete_stdio_session_records_exports_restarts_and_replays() {
                     .as_array()
                     .unwrap()
                     .len(),
-                3
+                4
             );
             assert_eq!(c.ok("session_status", json!({}))["attached"], false);
             let attached = c.ok("session_attach", json!({"stage_id":"test"}));
@@ -581,4 +581,261 @@ fn failed_replay_retains_the_complete_report_and_preview_controls() {
         );
     });
     assert_eq!(mock.log().inputs.len(), 3);
+}
+
+fn write_intel_fixture(root: &Path) {
+    let gd = root.join("zh_CN").join("gamedata");
+    let excel = gd.join("excel");
+    let levels = gd.join("levels");
+    fs::create_dir_all(levels.join("obt/main")).unwrap();
+    fs::create_dir_all(levels.join("enemydata")).unwrap();
+    fs::create_dir_all(&excel).unwrap();
+
+    fs::write(
+        excel.join("range_table.json"),
+        json!({ "1-1": { "grids": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }] } }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        excel.join("character_table.json"),
+        json!({
+            "char_151_myrtle": {
+                "name": "桃金娘",
+                "appellation": "Myrtle",
+                "profession": "PIONEER",
+                "rarity": "TIER_4",
+                "position": "MELEE",
+                "phases": [{
+                    "rangeId": "1-1",
+                    "maxLevel": 70,
+                    "attributesKeyFrames": [
+                        { "level": 1, "data": { "maxHp": 1000, "atk": 300, "def": 150, "cost": 10, "blockCnt": 1, "baseAttackTime": 1.3, "respawnTime": 70 } },
+                        { "level": 70, "data": { "maxHp": 1565, "atk": 520, "def": 300, "cost": 10, "blockCnt": 1, "baseAttackTime": 1.3, "respawnTime": 70 } }
+                    ]
+                }],
+                "skills": [{ "skillId": "skchr_myrtle_1" }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        excel.join("skill_table.json"),
+        json!({
+            "skchr_myrtle_1": {
+                "levels": [{
+                    "name": "支援号令·β型",
+                    "description": "回复<@ba.vup>{cost}</>点费用",
+                    "skillType": "MANUAL",
+                    "duration": 8.0,
+                    "spData": { "spType": "INCREASE_WITH_TIME", "spCost": 22, "initSp": 13, "maxChargeTime": 1 },
+                    "blackboard": [{ "key": "cost", "value": 14.0 }]
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        excel.join("enemy_handbook_table.json"),
+        json!({
+            "enemyData": {
+                "enemy_1000_gopro": {
+                    "enemyIndex": "O1",
+                    "name": "源石虫",
+                    "enemyLevel": "NORMAL",
+                    "abilityList": [{ "text": "无法被阻挡" }]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        levels.join("enemydata/enemy_database.json"),
+        json!({
+            "enemies": [{
+                "Key": "enemy_1000_gopro",
+                "Value": [{
+                    "level": 0,
+                    "enemyData": {
+                        "name": { "m_defined": true, "m_value": "源石虫" },
+                        "applyWay": { "m_defined": true, "m_value": "MELEE" },
+                        "motion": { "m_defined": true, "m_value": "WALK" },
+                        "attributes": { "maxHp": { "m_defined": true, "m_value": 550.0 } }
+                    }
+                }]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        excel.join("stage_table.json"),
+        json!({
+            "stages": {
+                "test": {
+                    "stageId": "test",
+                    "levelId": "Obt/Main/level_test",
+                    "code": "T-1",
+                    "name": "测试关",
+                    "apCost": 6
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        levels.join("obt/main/level_test.json"),
+        json!({
+            "options": { "characterLimit": 8, "maxLifePoint": 3, "initialCost": 10, "maxCost": 99, "costIncreaseTime": 1.0 },
+            "mapData": { "map": [[0, 1], [0, 1]], "tiles":[{"buildableType":"MELEE","tileKey":"tile_road"},{"buildableType":"NONE","passableMask":"ALL","tileKey":"tile_floor"}] },
+            "enemyDbRefs": [{ "id": "enemy_1000_gopro", "level": 0 }],
+            "routes": [{
+                "motionMode": "WALK",
+                "startPosition": { "row": 1, "col": 0 },
+                "endPosition": { "row": 0, "col": 1 },
+                "checkpoints": []
+            }],
+            "waves": [{
+                "preDelay": 1.0,
+                "postDelay": 0.0,
+                "fragments": [{
+                    "preDelay": 0.0,
+                    "actions": [{ "actionType": "SPAWN", "key": "enemy_1000_gopro", "count": 2, "preDelay": 0.0, "interval": 1.0, "routeIndex": 0 }]
+                }]
+            }, {"preDelay":4,"fragments":[{"actions":[{"actionType":"ACTIVATE_PREDEFINED","key":"test"}]}]}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn intel_tools_and_resource_work_offline_and_in_read_only_mode() {
+    let dir = temp_file("intel");
+    fs::create_dir_all(&dir).unwrap();
+    write_intel_fixture(&dir);
+    let mock = Mock::new(obs(1, 0, OneXPaused), vec![]);
+    let opts = ServerOptions {
+        read_only: true,
+        gamedata_dir: Some(dir.clone()),
+        ..Default::default()
+    };
+    exercise(&mock, opts, |c| {
+        // Offline queries work in read-only mode before attaching.
+        let stage = c.ok("intel_stage", json!({"stage_id":"T-1"}));
+        assert_eq!(stage["stage_id"], "test");
+        assert_eq!(stage["detail_level"], "full");
+        assert_eq!(stage["enemies"][0]["count"], 2);
+        assert_eq!(stage["waves"][0]["spawns"][0]["start_frame_30fps"], 30);
+        assert_eq!(stage["routes"][0]["start"], json!([0, 0]));
+        assert_eq!(stage["routes"][0]["end"], json!([1, 1]));
+        let page = c.ok(
+            "intel_stage",
+            json!({"stage_id":"T-1","wave_index":1,"include_routes":false}),
+        );
+        assert_eq!(page["waves"], json!([stage["waves"][1]]));
+        assert_eq!(page["enemies"], stage["enemies"]);
+        assert!(page.get("routes").is_none());
+        c.error(
+            "intel_stage",
+            json!({"stage_id":"T-1","wave_index":2}),
+            "InvalidArguments",
+        );
+        c.error(
+            "intel_stage",
+            json!({"stage_id":"T-1","wave_index":0,"include_waves":false}),
+            "InvalidArguments",
+        );
+
+        let summary = c.ok(
+            "intel_stage",
+            json!({"stage_id":"T-1","detail":"summary","include_terrain":true}),
+        );
+        assert!(summary.get("waves").is_none() && summary.get("routes").is_none());
+        assert_eq!(summary["wave_summaries"][0]["spawn_count"], 2);
+        assert_eq!(summary["wave_summaries"][1]["non_spawn_events"], 1);
+        assert_eq!(
+            summary["enemies"][0]["mechanic_tags"],
+            json!(["unblockable"])
+        );
+        assert_eq!(summary["route_summary"]["active_route_count"], 1);
+        assert_eq!(
+            summary["terrain"]["ground_passable_only"],
+            json!([[1, 0], [1, 1]])
+        );
+        let route = c.ok(
+            "intel_stage",
+            json!({"stage_id":"T-1","detail":"summary","route_index":0,"include_enemies":false}),
+        );
+        assert_eq!(route["routes"], stage["routes"]);
+        assert!(route.get("enemies").is_none());
+        c.error(
+            "intel_stage",
+            json!({"stage_id":"T-1","route_index":1}),
+            "InvalidArguments",
+        );
+        let placement = c.ok(
+            "intel_coverage",
+            json!({"stage_id":"T-1","operator":"Myrtle","tile":[0,1],"direction":"Up"}),
+        );
+        assert_eq!(placement["covered_tiles"], json!([[0, 0], [0, 1]]));
+        assert_eq!(placement["covered_routes"], json!([0]));
+        assert_eq!(placement["tile_legality"]["legal"], true);
+        let ranked = c.ok(
+            "intel_coverage",
+            json!({"stage_id":"T-1","operator":"Myrtle","top_k":1}),
+        );
+        assert_eq!(ranked["placements"].as_array().unwrap().len(), 1);
+        assert_eq!(ranked["placements"][0]["explicit_route_hits"], 1);
+        c.error(
+            "intel_coverage",
+            json!({"stage_id":"T-1","operator":"Myrtle","tile":[0,1]}),
+            "InvalidArguments",
+        );
+        c.error(
+            "intel_coverage",
+            json!({"stage_id":"T-1","operator":"Myrtle","tile":[0,1],"direction":"None"}),
+            "InvalidArguments",
+        );
+        let oob = c.ok(
+            "intel_coverage",
+            json!({"stage_id":"T-1","operator":"Myrtle","tile":[99,99],"direction":"Right"}),
+        );
+        assert_eq!(oob["tile_legality"]["in_bounds"], false);
+        assert_eq!(oob["tile_legality"]["legal"], false);
+        let op = c.ok("intel_operator", json!({"operator":"桃金娘"}));
+        assert_eq!(op["skills"][0]["duration_kind"], "timed");
+        assert_eq!(op["id"], "char_151_myrtle");
+        assert_eq!(op["stats"]["max_hp"], 1565);
+        assert_eq!(op["attack_range_right"], json!([[0, 0], [1, 0]]));
+        assert_eq!(op["skills"][0]["description"], "回复14点费用");
+
+        let enemy = c.ok("intel_enemy", json!({"enemy":"源石虫"}));
+        assert_eq!(enemy["id"], "enemy_1000_gopro");
+        assert_eq!(enemy["stats"]["max_hp"], 550);
+
+        let search = c.ok("intel_search", json!({"query":"桃"}));
+        assert_eq!(search["operators"][0]["id"], "char_151_myrtle");
+
+        c.error("intel_stage", json!({}), "NotAttached");
+        c.error(
+            "intel_operator",
+            json!({"operator":"不存在的干员"}),
+            "IntelNotFound",
+        );
+
+        // After attaching, intel_stage({}) and arknights://stage/intel resolve the loaded stage.
+        c.ok("session_attach", json!({"stage_id":"test"}));
+        let attached_stage = c.ok("intel_stage", json!({"include_routes":false}));
+        assert_eq!(attached_stage["stage_id"], "test");
+        assert!(attached_stage.get("routes").is_none());
+
+        let res = c.resource("arknights://stage/intel");
+        assert_eq!(res["stage_id"], "test");
+        assert_eq!(res["enemies"][0]["name"], "源石虫");
+    });
+    let _ = fs::remove_dir_all(&dir);
 }

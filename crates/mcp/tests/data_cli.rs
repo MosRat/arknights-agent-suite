@@ -47,6 +47,8 @@ impl Fixture {
         cmd.current_dir(&self.0)
             .env_remove("ARKNIGHTS_DATA_DIR")
             .env_remove("ARKNIGHTS_DATA_MANIFEST_URL")
+            .env_remove("ARKNIGHTS_GAMEDATA_DIR")
+            .env_remove("ARKNIGHTS_INTEL_MANIFEST_URL")
             .env("LOCALAPPDATA", &self.0)
             .env("XDG_DATA_HOME", &self.0)
             .env("HOME", &self.0)
@@ -67,19 +69,28 @@ impl Fixture {
         result
     }
 
-    fn map(&self, mut command: Command, id: &str) -> Value {
+    fn map(&self, command: Command, id: &str) -> Value {
+        self.call_tool(command, "stage_map_info", json!({"stage_id":id}))
+    }
+
+    fn call_tool(&self, mut command: Command, name: &str, args: Value) -> Value {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-            "name":"stage_map_info","arguments":{"stage_id":id}
+            "name":name,"arguments":args
         }});
         writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
         let output = child.wait_with_output().unwrap();
-        assert!(output.status.success());
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_ne!(response["result"]["isError"], true, "{response}");
         serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
     }
 }
@@ -235,4 +246,173 @@ fn online_sync_verifies_download_skips_current_and_repairs_corrupt_cache() {
         paths.iter().filter(|p| p.ends_with("maps.json.gz")).count(),
         4
     );
+}
+
+#[test]
+fn pack_intel_filters_and_sync_intel_installs_with_sha256_verification() {
+    let f = Fixture::new("intel-cli");
+    let gd = f.0.join("src_gd").join("zh_CN").join("gamedata");
+    let excel = gd.join("excel");
+    let levels = gd.join("levels");
+    fs::create_dir_all(levels.join("obt/main")).unwrap();
+    fs::create_dir_all(levels.join("enemydata")).unwrap();
+    fs::create_dir_all(&excel).unwrap();
+
+    fs::write(
+        excel.join("range_table.json"),
+        json!({"1-1":{"grids":[{"row":0,"col":0},{"row":0,"col":1}]}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        excel.join("character_table.json"),
+        json!({
+            "char_151_myrtle": {
+                "name": "桃金娘",
+                "profession": "PIONEER",
+                "rarity": "TIER_4",
+                "phases": [{"rangeId":"1-1","maxLevel":70,"attributesKeyFrames":[{"level":1,"data":{"maxHp":1000,"atk":300,"def":150,"cost":10,"blockCnt":1,"baseAttackTime":1.3,"respawnTime":70}}]}],
+                "skills": [{"skillId":"skchr_myrtle_1"}]
+            },
+            "token_10000": {
+                "name": "召唤物",
+                "profession": "TOKEN",
+                "rarity": "TIER_1",
+                "phases": []
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        excel.join("skill_table.json"),
+        json!({
+            "skchr_myrtle_1": {
+                "levels": [{"name":"支援号令","description":"回复{cost}点费用","skillType":"MANUAL","duration":8.0,"spData":{"spType":"INCREASE_WITH_TIME","spCost":22,"initSp":13,"maxChargeTime":1},"blackboard":[{"key":"cost","value":14.0}]}]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        excel.join("enemy_handbook_table.json"),
+        json!({"enemyData":{"enemy_1000_gopro":{"enemyIndex":"O1","name":"源石虫","enemyLevel":"NORMAL"}}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        levels.join("enemydata/enemy_database.json"),
+        json!({"enemies":[{"Key":"enemy_1000_gopro","Value":[{"level":0,"enemyData":{"name":{"m_defined":true,"m_value":"源石虫"},"attributes":{"maxHp":{"m_defined":true,"m_value":550.0}}}}]}]}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        excel.join("stage_table.json"),
+        json!({
+            "stages": {
+                "main_01-07": {"stageId":"main_01-07","levelId":"Obt/Main/level_main_01-07","code":"1-7","name":"暴君","apCost":6},
+                "roguelike_01": {"stageId":"roguelike_01","levelId":"Obt/Main/level_main_01-07","code":"RL-1","name":"肉鸽","apCost":0}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        levels.join("obt/main/level_main_01-07.json"),
+        json!({
+            "options":{"characterLimit":8,"maxLifePoint":3,"initialCost":10,"maxCost":99,"costIncreaseTime":1.0},
+            "mapData":{"map":[[0,1],[0,1]]},
+            "enemyDbRefs":[{"id":"enemy_1000_gopro","level":0}],
+            "routes":[],
+            "waves":[]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    f.run(
+        &[
+            "pack-intel",
+            "--input",
+            "src_gd",
+            "--output",
+            "intel-pack.json.gz",
+            "--manifest",
+            "intel-manifest.json",
+            "--stage-prefixes",
+            "main_",
+            "--source",
+            "test-gd",
+        ],
+        true,
+    );
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(f.0.join("intel-manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["stage_count"], 1);
+    assert_eq!(manifest["operator_count"], 1);
+    assert_eq!(manifest["enemy_count"], 1);
+    let hash = manifest["sha256"].as_str().unwrap();
+
+    // Wrong SHA-256 is rejected.
+    f.run(
+        &[
+            "sync-intel",
+            "--from-file",
+            "intel-pack.json.gz",
+            "--sha256",
+            &"0".repeat(64),
+            "--output",
+            "intel_cache",
+        ],
+        false,
+    );
+    assert!(!f.0.join("intel_cache").join("intel-pack.json.gz").exists());
+
+    // Valid SHA-256 installs cleanly.
+    f.run(
+        &[
+            "sync-intel",
+            "--from-file",
+            "intel-pack.json.gz",
+            "--sha256",
+            hash,
+            "--output",
+            "intel_cache",
+        ],
+        true,
+    );
+    assert!(f.0.join("intel_cache").join("intel-pack.json.gz").is_file());
+    assert!(f.0.join("intel_cache").join("manifest.json").is_file());
+
+    // Install into the default per-user intel cache (no --output), then verify native MCP
+    // auto-discovers it over stdio without any --gamedata-dir or env vars.
+    f.run(
+        &[
+            "sync-intel",
+            "--from-file",
+            "intel-pack.json.gz",
+            "--sha256",
+            hash,
+        ],
+        true,
+    );
+    let stage = f.call_tool(f.cmd(), "intel_stage", json!({"stage_id":"1-7"}));
+    assert_eq!(stage["detail_level"], "full");
+    assert_eq!(stage["stage_id"], "main_01-07");
+    assert_eq!(stage["enemies"][0]["name"], "源石虫");
+
+    // Passing a stage map pack via --data-dir must NOT shadow the default intel cache.
+    let mut with_map_pack = f.cmd();
+    with_map_pack.args(["--data-dir", "maps.json.gz"]);
+    let op = f.call_tool(
+        with_map_pack,
+        "intel_operator",
+        json!({"operator":"桃金娘"}),
+    );
+    assert_eq!(op["detail_level"], "full");
+    assert_eq!(op["id"], "char_151_myrtle");
+    assert_eq!(op["skills"][0]["description"], "回复14点费用");
+
+    // Explicit --gamedata-dir pointing directly to a pack file also works.
+    let mut explicit = f.cmd();
+    explicit.args(["--gamedata-dir", "intel-pack.json.gz"]);
+    let enemy = f.call_tool(explicit, "intel_enemy", json!({"enemy":"源石虫"}));
+    assert_eq!(enemy["stats"]["max_hp"], 550);
 }

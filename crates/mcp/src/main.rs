@@ -14,27 +14,30 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "arknights-mcp [--read-only] [--dry-run] [--data-dir DIR] [--audit-log FILE]
+const USAGE: &str = "arknights-mcp [--read-only] [--dry-run] [--data-dir DIR] [--gamedata-dir DIR] [--audit-log FILE]
 Serve newline-delimited MCP JSON-RPC on stdio (default).
-  --http ADDR       Serve Streamable HTTP on a loopback address
-  --proxy URL       Bridge stdio to a loopback http://HOST:PORT/mcp service
-  --auth-token TOKEN     Explicit bearer credential
-  --auth-token-env VAR   Read credential from this environment variable
-  --token-file PATH      HTTP writes the credential; proxy reads it
-  --read-only       Reject battle writes and live replay
-  --dry-run         Preview writes without sending game input
-  --data-dir DIR    Map pack or resource directory (default ARKNIGHTS_DATA_DIR, then cache)
-  --audit-log FILE  Append one JSON audit record per tool call
-  --hud             Enable the Windows game HUD (default on for HTTP)
-  --no-hud          Disable the HUD (default for stdio; neither flag applies to proxy)
-  -h, --help        Show this help on stderr
-  -V, --version     Show the version on stderr";
+  --http ADDR          Serve Streamable HTTP on a loopback address
+  --proxy URL          Bridge stdio to a loopback http://HOST:PORT/mcp service
+  --auth-token TOKEN   Explicit bearer credential
+  --auth-token-env VAR Read credential from this environment variable
+  --token-file PATH    HTTP writes the credential; proxy reads it
+  --read-only          Reject battle writes and live replay
+  --dry-run            Preview writes without sending game input
+  --data-dir DIR       Map pack or resource directory (default ARKNIGHTS_DATA_DIR, then cache)
+  --gamedata-dir DIR   ArknightsGameData directory for stage/operator/enemy intel (default ARKNIGHTS_GAMEDATA_DIR)
+  --audit-log FILE     Append one JSON audit record per tool call
+  --hud                Enable the Windows game HUD (default on for HTTP)
+  --no-hud             Disable the HUD (default for stdio; neither flag applies to proxy)
+  -h, --help           Show this help on stderr
+  -V, --version        Show the version on stderr";
 
 fn run() -> io::Result<()> {
     let mut first = env::args_os().skip(1);
     match first.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("pack-data") => return data_cli::pack(first),
         Some("sync-data") => return data_cli::sync(first),
+        Some("pack-intel") => return data_cli::pack_intel(first),
+        Some("sync-intel") => return data_cli::sync_intel(first),
         _ => {}
     }
     let mut opts = ServerOptions::default();
@@ -96,6 +99,7 @@ fn run() -> io::Result<()> {
             Some("--read-only") => opts.read_only = true,
             Some("--dry-run") => opts.dry_run = true,
             Some("--data-dir") => opts.data_dir = Some(path(&mut args)?),
+            Some("--gamedata-dir") => opts.gamedata_dir = Some(path(&mut args)?),
             Some("--audit-log") => opts.audit_log = Some(path(&mut args)?),
             Some("--help" | "-h") => {
                 eprintln!("{USAGE}\n\n{}", data_cli::USAGE);
@@ -118,6 +122,7 @@ fn run() -> io::Result<()> {
             || hud.is_some()
             || opts.read_only
             || opts.dry_run
+            || opts.gamedata_dir.is_some()
             || opts.audit_log.is_some()
         {
             return Err(io::Error::new(

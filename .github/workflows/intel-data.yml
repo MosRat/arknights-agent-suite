@@ -1,0 +1,82 @@
+name: Intel data
+on:
+  schedule:
+    - cron: '30 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      stage_prefixes:
+        description: 'Comma-separated stage_id prefixes to retain (empty keeps all playable combat stages)'
+        required: false
+        default: 'main_,act,camp_,wk_,pro_,sub_,guide_,tr_,hard_,tough_'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: intel-data
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Fetch upstream ArknightsGameData (sparse)
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/Kengxxiao/ArknightsGameData.git "$RUNNER_TEMP/ArknightsGameData"
+          git -C "$RUNNER_TEMP/ArknightsGameData" sparse-checkout set \
+            zh_CN/gamedata/excel zh_CN/gamedata/levels
+      - name: Filter, pack and validate
+        env:
+          STAGE_PREFIXES: ${{ inputs.stage_prefixes != '' && inputs.stage_prefixes || (github.event_name == 'schedule' && 'main_,act,camp_,wk_,pro_,sub_,guide_,tr_,hard_,tough_' || '') }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          args=(
+            --input "$RUNNER_TEMP/ArknightsGameData"
+            --output "$RUNNER_TEMP/dist/intel-pack.json.gz"
+            --manifest "$RUNNER_TEMP/dist/manifest.json"
+            --source "Kengxxiao/ArknightsGameData"
+          )
+          if [[ -n "$STAGE_PREFIXES" ]]; then
+            args+=(--stage-prefixes "$STAGE_PREFIXES")
+          fi
+          cargo run --locked --release --target x86_64-unknown-linux-musl -p arknights-mcp -- pack-intel "${args[@]}"
+      - name: Compare released manifest
+        id: compare
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          status=$(curl -sSL --retry 3 --connect-timeout 15 --max-time 120 -o "$RUNNER_TEMP/previous.json" -w '%{http_code}' \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/intel-data/manifest.json")
+          case "$status" in
+            200) if [[ "$(jq -er .sha256 "$RUNNER_TEMP/previous.json")" == "$(jq -er .sha256 manifest.json)" ]]; then
+                   echo 'unchanged=true' >> "$GITHUB_OUTPUT"
+                 fi ;;
+            404) ;; # First publication.
+            *) echo "Manifest request returned HTTP $status" >&2; exit 1 ;;
+          esac
+      - name: Publish rolling intel-data release
+        if: steps.compare.outputs.unchanged != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          tag=intel-data
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" intel-pack.json.gz --clobber --repo "$GITHUB_REPOSITORY"
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true
+            gh release upload "$tag" manifest.json --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" intel-pack.json.gz manifest.json \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Intel data" --latest=false \
+              --notes "Filtered combat intelligence pack from https://github.com/Kengxxiao/ArknightsGameData"
+          fi

@@ -113,6 +113,68 @@ pub(crate) const TOOLS: &[Tool] = &[
         &[]
     ),
     tool!(
+        "intel_stage",
+        "Inspect stage metadata, enemy stats, routes and nominal wave times. Clear gates, random branches and combat can change actual timing.",
+        true,
+        &[],
+        &[
+            "stage_id",
+            "include_waves",
+            "wave_index",
+            "route_index",
+            "detail",
+            "include_enemies",
+            "include_terrain",
+            "include_routes",
+            "gamedata_dir",
+            "data_dir"
+        ],
+        &[]
+    ),
+    tool!(
+        "intel_coverage",
+        "Rank legal placements by distinct active routes hit at explicit waypoints, or inspect one tile and facing.",
+        true,
+        &["operator"],
+        &[
+            "stage_id",
+            "tile",
+            "direction",
+            "elite",
+            "level",
+            "skill_level",
+            "skill_index",
+            "top_k",
+            "gamedata_dir",
+            "data_dir"
+        ],
+        &[]
+    ),
+    tool!(
+        "intel_operator",
+        "Inspect operator stats, talents and skills. Range offsets use top-left [x,y]. Rotate Right [dx,dy] to Up [dy,-dx], Down [-dy,dx], Left [-dx,-dy].",
+        true,
+        &["operator"],
+        &["elite", "level", "skill_level", "gamedata_dir", "data_dir"],
+        &[]
+    ),
+    tool!(
+        "intel_enemy",
+        "Inspect an enemy's stats, immunities and abilities at a given level.",
+        true,
+        &["enemy"],
+        &["level", "gamedata_dir", "data_dir"],
+        &[]
+    ),
+    tool!(
+        "intel_search",
+        "Search stages, operators and enemies by ID, code or name.",
+        true,
+        &["query"],
+        &["kind", "limit", "gamedata_dir", "data_dir"],
+        &[]
+    ),
+    tool!(
         "squad_bind_slot",
         "Bind a zero-based deployment slot to an operator.",
         false,
@@ -207,7 +269,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
 ];
 
-fn property(key: &str) -> Value {
+fn property(tool: &str, key: &str) -> Value {
     match key {
         "pid" => {
             json!({"type":"integer","minimum":1,"maximum":u32::MAX,"description":"Windows game process ID; defaults to the foreground or largest matching client."})
@@ -220,6 +282,43 @@ fn property(key: &str) -> Value {
         }
         "data_dir" => {
             json!({"type":"string","minLength":1,"description":"Stage pack or external resource directory. Overrides the server default."})
+        }
+        "gamedata_dir" => {
+            json!({"type":"string","minLength":1,"description":"intel-pack.json.gz file, intel cache dir, or ArknightsGameData directory. Overrides the server default."})
+        }
+        "operator" => {
+            json!({"type":"string","minLength":1,"description":"Operator Chinese name, English appellation or char_id."})
+        }
+        "enemy" => {
+            json!({"type":"string","minLength":1,"description":"Enemy name, handbook index or enemy_id."})
+        }
+        "query" => {
+            json!({"type":"string","minLength":1,"description":"Search keyword for stage ID/code/name, operator or enemy."})
+        }
+        "kind" => {
+            json!({"type":"string","enum":["all","stage","operator","enemy"],"default":"all"})
+        }
+        "limit" => json!({"type":"integer","minimum":1,"maximum":30,"default":10}),
+        "elite" => {
+            json!({"type":"integer","minimum":0,"maximum":2,"description":"Elite promotion phase (0..2). Defaults to max elite."})
+        }
+        "level" => {
+            json!({"type":"integer","minimum":0,"maximum":90,"description":"Operator level (1..90) or enemy stat level (0..2)."})
+        }
+        "skill_level" => {
+            json!({"type":"integer","minimum":1,"maximum":10,"default":10,"description":"Skill level (1..7, 8=M1, 9=M2, 10=M3)."})
+        }
+        "detail" => json!({"type":"string","enum":["full","summary"],"default":"full"}),
+        "include_terrain" => json!({"type":"boolean","default":false}),
+        "route_index" => json!({"type":"integer","minimum":0}),
+        "skill_index" => json!({"type":"integer","minimum":1,"maximum":3}),
+        "top_k" => json!({"type":"integer","minimum":1,"maximum":15,"default":5}),
+        "include_waves" | "include_routes" => {
+            json!({"type":"boolean","description":"Defaults to true in full mode and false in summary mode unless an index is requested."})
+        }
+        "include_enemies" => json!({"type":"boolean","default":true}),
+        "wave_index" => {
+            json!({"type":"integer","minimum":0,"description":"Return one zero-based wave with stage-wide timestamps and enemy totals. Set include_routes=false to reduce payload further."})
         }
         "cost_recovery_required" => json!({"type":"number","exclusiveMinimum":0,"default":1.0}),
         "ui_scaler" => {
@@ -269,6 +368,12 @@ fn property(key: &str) -> Value {
         "tile" => {
             json!({"type":"array","items":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX},"minItems":2,"maxItems":2,"description":"Logical [x,y] from stage_map_info."})
         }
+        "direction" if tool == "intel_coverage" => {
+            json!({"type":"string","enum":["Up","Down","Left","Right"]})
+        }
+        "direction" if tool == "intel_coverage" => {
+            json!({"type":"string","enum":["Up","Down","Left","Right"]})
+        }
         "direction" => json!({"type":"string","enum":["Up","Down","Left","Right","None"]}),
         "plan_json" => {
             json!({"type":["object","string"],"description":"Inline frame_exact PlanDocument or its serialized JSON text."})
@@ -286,7 +391,7 @@ impl Tool {
             .chain(self.optional)
             .chain(self.exclusive)
         {
-            properties.insert(key.to_string(), property(key));
+            properties.insert(key.to_string(), property(self.name, key));
         }
         let mut schema = json!({"type":"object","properties":properties,"required":self.required,"additionalProperties":false});
         if !self.exclusive.is_empty() {
@@ -330,7 +435,7 @@ impl Tool {
             {
                 return Err(ToolError::invalid(format!("unknown argument {key}")));
             }
-            let schema = property(key);
+            let schema = property(self.name, key);
             let valid = match schema["type"].as_str() {
                 Some("string") => {
                     value

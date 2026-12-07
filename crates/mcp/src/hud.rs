@@ -240,7 +240,10 @@ pub fn summarize_call(tool: &str, args: &Value) -> String {
         ),
         "observe_screen" => compact(args["overlay"].as_str().unwrap_or("tile_grid")),
         "session_attach" => compact(args["stage_id"].as_str().unwrap_or("unscoped")),
-        "session_set_stage" | "stage_map_info" => field("stage_id"),
+        "session_set_stage" | "stage_map_info" | "intel_stage" => field("stage_id"),
+        "intel_coverage" | "intel_operator" => field("operator"),
+        "intel_enemy" => field("enemy"),
+        "intel_search" => field("query"),
         "session_abort" => field("reason"),
         "plan_replay" | "plan_validate" => args["plan_path"]
             .as_str()

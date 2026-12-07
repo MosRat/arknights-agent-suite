@@ -7,10 +7,12 @@ mod proxy;
 pub use proxy::run_proxy;
 mod base64;
 mod catalog;
+mod coverage;
 mod error;
 mod factory;
 mod protocol;
 mod tools;
+use arknights_observe::intel::IntelProvider;
 use arknights_runtime::AbortSignal;
 pub use error::ToolError;
 pub use factory::*;
@@ -26,6 +28,7 @@ pub struct ServerOptions {
     pub read_only: bool,
     pub dry_run: bool,
     pub data_dir: Option<PathBuf>,
+    pub gamedata_dir: Option<PathBuf>,
     pub audit_log: Option<PathBuf>,
     pub hud: bool,
 }
@@ -62,6 +65,7 @@ pub struct Server<F, S: SessionHandle + ?Sized = dyn SessionHandle> {
     factory: F,
     options: ServerOptions,
     live: Option<LiveSession<S>>,
+    intel: Option<IntelProvider>,
     interrupt: Arc<Mutex<Interrupt>>,
     audit: audit::Audit,
     hud: HudHandle,
@@ -74,6 +78,7 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
             factory,
             options,
             live: None,
+            intel: None,
             interrupt: Default::default(),
             audit,
             hud: HudHandle::disabled(),

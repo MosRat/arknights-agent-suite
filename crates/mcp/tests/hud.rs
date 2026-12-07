@@ -139,6 +139,11 @@ fn tool_summaries_preserve_unicode_and_bound_inline_content() {
             json!({"coords":"pixels","point":[1280,720]}),
             "px [1280,720]",
         ),
+        (
+            "intel_coverage",
+            json!({"stage_id":"1-7","operator":"Mountain"}),
+            "Mountain",
+        ),
         ("observe_screen", json!({}), "tile_grid"),
         ("observe_screen", json!({"overlay":"ui_grid"}), "ui_grid"),
         ("session_attach", json!({}), "unscoped"),

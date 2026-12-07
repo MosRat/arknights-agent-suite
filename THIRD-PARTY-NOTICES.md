@@ -70,9 +70,17 @@ The data release includes the upstream license as `LICENSE-stage-data.txt`.
 Users may also read their existing local MAA resource directory.
 
 The observe crate uses the already locked `flate2` 1.1.11 (MIT OR Apache-2.0)
-with its Rust backend for stage-pack gzip encoding and decoding. The SHA-256
+with its Rust backend for stage-pack and intel-pack gzip encoding and decoding. The SHA-256
 implementation uses the Rust standard library. Online synchronization invokes
 the system curl executable.
+
+## Optional combat intelligence packs
+
+The `intel_*` tools and `pack-intel` / `sync-intel` commands add zero new third-party
+Rust crates and commit no game data into this repository. Users and the optional
+`intel-data` workflow build filtered `intel-pack.json.gz` bundles at runtime from
+external [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)
+checkouts or fall back to local MAA resource directories.
 
 ## mimalloc
 

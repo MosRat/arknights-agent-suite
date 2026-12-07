@@ -1,5 +1,9 @@
 use crate::{base64, catalog, *};
-use arknights_observe::{overlay::OverlayMode, projection::ViewMode};
+use arknights_observe::{
+    intel::{IntelProvider, OperatorIntelOptions, SearchKind, StageIntelOptions},
+    overlay::OverlayMode,
+    projection::ViewMode,
+};
 use arknights_plan::{
     DistillOptions, Outcome, PlanDocument, StageMap, TileKind, compile, distill_trace_to_plan,
 };
@@ -178,6 +182,7 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
             read_only: opts.read_only,
             data_dir: opts.data_dir,
         });
+        self.intel = None;
         Ok(info)
     }
 
@@ -209,11 +214,197 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
         })?;
         Ok(map_info(&s.trace().stage_name, map))
     }
+    fn with_intel<T>(
+        &mut self,
+        gamedata_override: Option<&PathBuf>,
+        data_override: Option<&PathBuf>,
+        f: impl FnOnce(&mut IntelProvider) -> io::Result<T>,
+    ) -> Result<T, ToolError> {
+        let default_gd = self.options.gamedata_dir.as_deref();
+        let default_data = self
+            .live
+            .as_ref()
+            .and_then(|s| s.data_dir.as_deref())
+            .or(self.options.data_dir.as_deref());
+        let res = if gamedata_override.is_some() || data_override.is_some() {
+            let mut provider = IntelProvider::discover(
+                gamedata_override.map(PathBuf::as_path).or(default_gd),
+                data_override.map(PathBuf::as_path).or(default_data),
+            );
+            f(&mut provider)
+        } else {
+            let provider = self
+                .intel
+                .get_or_insert_with(|| IntelProvider::discover(default_gd, default_data));
+            f(provider)
+        };
+        res.map_err(|e| {
+            let code = if e.kind() == io::ErrorKind::NotFound {
+                "IntelNotFound"
+            } else {
+                "IntelError"
+            };
+            ToolError::new(
+                code,
+                e.to_string(),
+                "Check the query, run `arknights-mcp sync-intel`, or configure --gamedata-dir / ARKNIGHTS_GAMEDATA_DIR.",
+            )
+        })
+    }
+
+    fn intel_stage_id(&mut self, args: &Value) -> Result<String, ToolError> {
+        Ok(match args["stage_id"].as_str() {
+            Some(id) => id.to_owned(),
+            None => {
+                let s = self.session()?;
+                if s.map_opt().is_none() {
+                    return Err(ToolError::new(
+                        "NoStageLoaded",
+                        "no stage loaded",
+                        "Pass stage_id or call session_set_stage first.",
+                    ));
+                }
+                s.trace().stage_name.clone()
+            }
+        })
+    }
+    fn stage_intel_tool(&mut self, args: &Value) -> Result<Value, ToolError> {
+        let stage_id = self.intel_stage_id(args)?;
+        let a = Args(args);
+        let summary = args["detail"] == "summary";
+        let route_index: Option<usize> = a.get("route_index")?;
+        let wave_index: Option<usize> = a.get("wave_index")?;
+        let waves = args["include_waves"]
+            .as_bool()
+            .unwrap_or(!summary || wave_index.is_some());
+        let routes = args["include_routes"]
+            .as_bool()
+            .unwrap_or(!summary || route_index.is_some());
+        let opts = StageIntelOptions {
+            include_terrain: args["include_terrain"] == true,
+            include_waves: waves || summary,
+            include_routes: routes || summary,
+        };
+        let gd: Option<PathBuf> = a.get("gamedata_dir")?;
+        let dd: Option<PathBuf> = a.get("data_dir")?;
+        if route_index.is_some() && !routes {
+            return Err(ToolError::invalid("route_index requires include_routes"));
+        }
+        if wave_index.is_some() && !waves {
+            return Err(ToolError::invalid("wave_index requires include_waves"));
+        }
+        let mut intel =
+            self.with_intel(gd.as_ref(), dd.as_ref(), |p| p.stage_intel(&stage_id, opts))?;
+        let mut result = serde_json::Map::new();
+        if summary && intel.detail_level == "full" {
+            use std::collections::BTreeSet;
+            let all_waves = intel.waves.as_deref().unwrap_or_default();
+            let all_routes = intel.routes.as_deref().unwrap_or_default();
+            let summaries: Vec<_> = all_waves.iter().map(|w| json!({
+                "wave_index":w.wave_index, "spawn_count":w.spawns.iter().map(|s|s.count).sum::<i32>(),
+                "start_time_sec":w.start_time_sec, "end_time_sec":w.end_time_sec,
+                "start_frame_30fps":(w.start_time_sec*30.0).round() as u64,
+                "enemy_ids":w.spawns.iter().map(|s|&s.enemy_id).collect::<BTreeSet<_>>(),
+                "route_indices":w.spawns.iter().map(|s|s.route_index).collect::<BTreeSet<_>>(),
+                "non_spawn_events":w.actions.iter().map(|a|a.count).sum::<i32>()
+            })).collect();
+            let active_indices: BTreeSet<usize> = all_waves
+                .iter()
+                .flat_map(|w| {
+                    w.spawns
+                        .iter()
+                        .filter_map(|s| usize::try_from(s.route_index).ok())
+                })
+                .collect();
+            let active_routes: Vec<_> = all_routes
+                .iter()
+                .filter(|r| active_indices.contains(&r.route_index))
+                .collect();
+            result.insert("wave_summaries".into(), json!(summaries));
+            result.insert(
+                "route_summary".into(),
+                json!({
+                    "total_routes": all_routes.len(),
+                    "active_route_count": active_routes.len(),
+                    "start_tiles": active_routes.iter().filter_map(|r| r.start).collect::<BTreeSet<_>>(),
+                    "end_tiles": active_routes.iter().filter_map(|r| r.end).collect::<BTreeSet<_>>()
+                }),
+            );
+            if intel.predefines.is_empty() {
+                result.insert("predefines".into(), json!([]));
+            }
+            intel.detail_level = "summary";
+        }
+        if !waves {
+            intel.waves = None;
+        }
+        if !routes {
+            intel.routes = None;
+        }
+        if let Some(index) = route_index {
+            let route = intel
+                .routes
+                .take()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|r| r.route_index == index)
+                .ok_or_else(|| {
+                    ToolError::invalid(format!("route {index} unavailable for {stage_id}"))
+                })?;
+            intel.routes = Some(vec![route]);
+        }
+        if let Some(index) = wave_index {
+            let waves = intel
+                .waves
+                .as_mut()
+                .filter(|w| index < w.len())
+                .ok_or_else(|| {
+                    ToolError::invalid(format!("wave {index} unavailable for {stage_id}"))
+                })?;
+            waves.retain(|w| w.wave_index == index);
+        }
+        let enemies = std::mem::take(&mut intel.enemies);
+        let Value::Object(fields) = json!(intel) else {
+            unreachable!()
+        };
+        result.extend(fields);
+        if args["include_enemies"] == false {
+            result.remove("enemies");
+        } else if summary {
+            result.insert(
+                "enemy_stat_fields".into(),
+                json!(["max_hp", "atk", "def", "magic_resistance"]),
+            );
+            let rows = enemies
+                .iter()
+                .map(|e| {
+                    let mut row = json!({
+                        "id":e.id, "name":e.name, "level":e.level, "level_type":e.level_type,
+                        "apply_way":e.apply_way, "motion":e.motion, "count":e.count,
+                        "stats":[e.stats.max_hp,e.stats.atk,e.stats.def,e.stats.magic_resistance]
+                    });
+                    if e.conditional_count > 0 {
+                        row["conditional_count"] = json!(e.conditional_count);
+                    }
+                    if !e.mechanic_tags.is_empty() {
+                        row["mechanic_tags"] = json!(e.mechanic_tags);
+                    }
+                    row
+                })
+                .collect();
+            result.insert("enemies".into(), Value::Array(rows));
+        } else {
+            result.insert("enemies".into(), json!(enemies));
+        }
+        Ok(Value::Object(result))
+    }
+
     pub(crate) fn resource(&mut self, uri: &str) -> Result<Value, ToolError> {
         match uri {
             "arknights://session/state" => Ok(json!(self.session()?.state()?)),
             "arknights://session/trace" => Ok(json!(self.session()?.trace())),
             "arknights://stage/map" => self.stage_info(None),
+            "arknights://stage/intel" => self.stage_intel_tool(&json!({})),
             _ => Err(ToolError::new(
                 "UnknownResource",
                 format!("unknown resource {uri}"),
@@ -262,6 +453,7 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
                 }
                 if dir.is_some() {
                     live.data_dir = dir;
+                    self.intel = None;
                 }
                 json!({"stage_id":id,"stage_width":width,"stage_height":height,"state_rev":live.attachment.session.state_rev()})
             }
@@ -333,6 +525,73 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
                 });
             }
             "stage_map_info" => self.stage_info(args["stage_id"].as_str())?,
+            "intel_stage" => self.stage_intel_tool(args)?,
+            "intel_coverage" => {
+                let stage_id = self.intel_stage_id(args)?;
+                let operator = args["operator"].as_str().unwrap();
+                let tile: Option<[i32; 2]> = a.get("tile")?;
+                let direction = args["direction"].as_str();
+                if tile.is_some() != direction.is_some() {
+                    return Err(ToolError::invalid("supply tile and direction together"));
+                }
+                let gd: Option<PathBuf> = a.get("gamedata_dir")?;
+                let dd: Option<PathBuf> = a.get("data_dir")?;
+                let opts = OperatorIntelOptions {
+                    elite: a.get("elite")?,
+                    level: a.get("level")?,
+                    skill_level: a.get("skill_level")?,
+                };
+                let (stage, op) = self.with_intel(gd.as_ref(), dd.as_ref(), |p| {
+                    Ok((
+                        p.stage_intel(
+                            &stage_id,
+                            StageIntelOptions {
+                                include_terrain: true,
+                                ..Default::default()
+                            },
+                        )?,
+                        p.operator_intel(operator, opts)?,
+                    ))
+                })?;
+                crate::coverage::evaluate(
+                    &stage,
+                    &op,
+                    tile,
+                    direction,
+                    a.get("skill_index")?,
+                    args["top_k"].as_u64().unwrap_or(5) as usize,
+                )?
+            }
+            "intel_operator" => {
+                let query: String = a.get("operator")?;
+                let opts = OperatorIntelOptions {
+                    elite: a.get("elite")?,
+                    level: a.get("level")?,
+                    skill_level: a.get("skill_level")?,
+                };
+                let gd: Option<PathBuf> = a.get("gamedata_dir")?;
+                let dd: Option<PathBuf> = a.get("data_dir")?;
+                json!(self.with_intel(gd.as_ref(), dd.as_ref(), |p| {
+                    p.operator_intel(&query, opts)
+                })?)
+            }
+            "intel_enemy" => {
+                let query: String = a.get("enemy")?;
+                let level = args["level"].as_i64().unwrap_or(0) as i32;
+                let gd: Option<PathBuf> = a.get("gamedata_dir")?;
+                let dd: Option<PathBuf> = a.get("data_dir")?;
+                json!(self.with_intel(gd.as_ref(), dd.as_ref(), |p| p.enemy_intel(&query, level))?)
+            }
+            "intel_search" => {
+                let query: String = a.get("query")?;
+                let kind: SearchKind = a.get::<Option<SearchKind>>("kind")?.unwrap_or_default();
+                let limit = args["limit"].as_u64().unwrap_or(10) as usize;
+                let gd: Option<PathBuf> = a.get("gamedata_dir")?;
+                let dd: Option<PathBuf> = a.get("data_dir")?;
+                json!(self.with_intel(gd.as_ref(), dd.as_ref(), |p| {
+                    p.search(&query, kind, limit)
+                })?)
+            }
             "trace_export_plan" => {
                 let s = self.session()?;
                 let doc = distill_trace_to_plan(

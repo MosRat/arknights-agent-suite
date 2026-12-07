@@ -10,14 +10,14 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "arknights-frame-ops"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "arknights-frame-win32"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arknights-frame-ops",
  "serde_json",
@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "arknights-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arknights-frame-ops",
  "arknights-frame-win32",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "arknights-observe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arknights-frame-win32",
  "arknights-plan",
@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "arknights-plan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "arknights-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arknights-frame-ops",
  "arknights-frame-win32",

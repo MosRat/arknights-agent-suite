@@ -5,6 +5,7 @@ English | [简体中文](README.zh-CN.md)
 [![CI](https://github.com/MosRat/arknights-agent-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/MosRat/arknights-agent-suite/actions/workflows/ci.yml)
 [![Release](https://github.com/MosRat/arknights-agent-suite/actions/workflows/release.yml/badge.svg)](https://github.com/MosRat/arknights-agent-suite/releases/latest)
 [![Stage data](https://github.com/MosRat/arknights-agent-suite/actions/workflows/stage-data.yml/badge.svg)](https://github.com/MosRat/arknights-agent-suite/releases/tag/stage-data)
+[![Intel data](https://github.com/MosRat/arknights-agent-suite/actions/workflows/intel-data.yml/badge.svg)](https://github.com/MosRat/arknights-agent-suite/releases/tag/intel-data)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 An **MIT-licensed Rust toolkit and MCP server** for the Windows PC client of *Arknights*. Through `arknights-mcp`, an AI agent can navigate menus, observe logical map tiles and battle frames from the same capture, execute confirmed deployments/skills/retreats with exact 1× frame stepping, distill recorded traces into `frame_exact` plans, and replay them with zero frame drift.
@@ -12,7 +13,7 @@ An **MIT-licensed Rust toolkit and MCP server** for the Windows PC client of *Ar
 ## Key Features
 
 - **Single-Stream Capture & Logical Frame Clock**: Combines Windows Graphics Capture (WGC) with embedded `fp24` cost-bar analysis to provide battle state, logical frame counters, and 3D tile projection from a single frame stream.
-- **20 MCP Tools & 3 Resources**: Supports `stdio`, loopback Streamable HTTP (`--http`, with mandatory Bearer token auth and anti-CSRF/DNS-rebinding guards), and `--proxy` bridging — enabling **one UAC elevation shared across multiple clients** plus concurrent `session_abort`.
+- **25 MCP Tools & 4 Resources**: Supports `stdio`, loopback Streamable HTTP (`--http`, with mandatory Bearer token auth and anti-CSRF/DNS-rebinding guards), and `--proxy` bridging — enabling **one UAC elevation shared across multiple clients** plus concurrent `session_abort`. Includes offline static intelligence tools (`intel_stage`, `intel_coverage`, `intel_operator`, `intel_enemy`, `intel_search`) and `arknights://stage/intel`. [Agent playbook](docs/AGENT_PLAYBOOK.md)
 - **Menu-to-Battle Workflow**: Attach without a preset stage, inspect normalized `ui_grid` overlays, click menus with `ui_click`, load stages dynamically via `session_set_stage`, enter battle with `stage_enter`, restart with `stage_restart`, and verify replays via structured `ReplayReport`.
 - **Click-Through Win32 Game HUD**: Lightweight translucent overlay pinned to the top-left of the game window. Does not steal focus, passes mouse/touch clicks through, stays excluded from per-window WGC capture, and displays live status plus the latest 8 tool calls.
 - **Standalone MIT Map Data + MAA Compatible**: Weekly automated packaging of upstream MIT map data into a compact ~247 KiB gzipped bundle (`sync-data`), while remaining fully compatible with an existing local MAA `resource/` directory.
@@ -37,6 +38,8 @@ Sync the standalone MIT stage bundle into your local user cache without installi
 
 ```powershell
 .\target\release\arknights-mcp.exe sync-data --manifest-url https://github.com/MosRat/arknights-agent-suite/releases/download/stage-data/manifest.json
+# Optional: sync the filtered combat intelligence pack (stages/waves/routes/operators/enemies)
+.\target\release\arknights-mcp.exe sync-intel --manifest-url https://github.com/MosRat/arknights-agent-suite/releases/download/intel-data/manifest.json
 ```
 
 If you already have MAA installed, you can point `--data-dir` or `ARKNIGHTS_DATA_DIR` to its `resource/` directory instead. Lookup precedence is: tool argument `data_dir` → `--data-dir` → `ARKNIGHTS_DATA_DIR` → per-user cache directory.
@@ -55,7 +58,7 @@ Start-Process -Verb RunAs -FilePath $exe -ArgumentList "--http 127.0.0.1:2607 --
 - **stdio-only clients**: launch the same binary with `--proxy http://127.0.0.1:2607/mcp --token-file <TOKEN_FILE>`.
 - **Read-only local trial**: launch `arknights-mcp.exe --read-only` over `stdio`.
 
-See [MCP Usage Guide](docs/MCP_USAGE.md) for client configuration snippets, tool reference, menu navigation, HUD checks, and live memory sampling commands.
+See [MCP Usage Guide](docs/MCP_USAGE.md) for client configuration snippets, tool reference, menu navigation, HUD checks, and live memory sampling commands; see [Agent Playbook](docs/AGENT_PLAYBOOK.md) for the recommended low-token lookup and battle loop, and [Intel Evaluation Report](docs/INTEL_EVAL_REPORT.md) for benchmarks.
 
 ---
 
@@ -65,10 +68,10 @@ See [MCP Usage Guide](docs/MCP_USAGE.md) for client configuration snippets, tool
 | --- | --- |
 | `arknights-frame-ops` | Cross-platform offline action planning (keyboard, mouse, touch, timing steps) |
 | `arknights-frame-win32` | Game window discovery, FPS / UI scale / keybinding detection, foreground scancode & touch execution |
-| `arknights-observe` | WGC capture, `fp24` frame clock, standalone MIT stage packs / MAA resources, 3D tile projection, overlay PNGs |
+| `arknights-observe` | WGC capture, `fp24` frame clock, standalone MIT stage packs / filtered intel packs / MAA resources, 3D tile projection, overlay PNGs |
 | `arknights-plan` | `frame_exact` plan parser, static linter (MAA Copilot compatible), trace distillation, replay report types |
 | `arknights-runtime` | Revision tracking, field roster, confirmation barriers, 1× frame stepper, menu navigation, restart & replay |
-| `arknights-mcp` | 20 MCP tools & 3 resources over stdio / loopback HTTP / proxy, Win32 HUD, JSONL audit, `pack-data` & `sync-data` |
+| `arknights-mcp` | 25 MCP tools & 4 resources over stdio / loopback HTTP / proxy, Win32 HUD, JSONL audit, `pack-data`/`sync-data` & `pack-intel`/`sync-intel` |
 
 ---
 

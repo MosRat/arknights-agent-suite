@@ -252,7 +252,7 @@ fn loopback_security_and_http_framing() {
     )
     .json();
     assert_eq!(batch.as_array().unwrap().len(), 1);
-    assert_eq!(batch[0]["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(batch[0]["result"]["tools"].as_array().unwrap().len(), 25);
     let addr = h.addr;
     h.shutdown().unwrap();
     assert!(TcpStream::connect(addr).is_err());
@@ -499,7 +499,7 @@ fn proxy_to_native_http_process_uses_generated_token_and_clean_stdio() {
     assert!(client.0.wait().unwrap().success());
     assert_eq!(output.len(), 2);
     assert_eq!(output[0]["result"]["serverInfo"]["name"], "arknights-mcp");
-    assert_eq!(output[1]["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(output[1]["result"]["tools"].as_array().unwrap().len(), 25);
     fs::remove_file(file).unwrap();
 }
 #[test]

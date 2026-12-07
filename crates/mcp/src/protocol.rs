@@ -8,10 +8,14 @@ use std::{
 };
 
 const CURRENT: &str = "2025-03-26";
-const RESOURCES: [(&str, &str); 3] = [
+const RESOURCES: [(&str, &str); 4] = [
     ("arknights://session/state", "Current state snapshot"),
     ("arknights://session/trace", "Recorded session trace"),
     ("arknights://stage/map", "Current stage tile coordinates"),
+    (
+        "arknights://stage/intel",
+        "Current stage enemies, waves and routes",
+    ),
 ];
 
 pub(crate) fn rpc_error(id: &Value, code: i32, message: impl AsRef<str>) -> Value {

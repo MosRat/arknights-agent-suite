@@ -5,6 +5,7 @@
 [![CI](https://github.com/MosRat/arknights-agent-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/MosRat/arknights-agent-suite/actions/workflows/ci.yml)
 [![Release](https://github.com/MosRat/arknights-agent-suite/actions/workflows/release.yml/badge.svg)](https://github.com/MosRat/arknights-agent-suite/releases/latest)
 [![Stage data](https://github.com/MosRat/arknights-agent-suite/actions/workflows/stage-data.yml/badge.svg)](https://github.com/MosRat/arknights-agent-suite/releases/tag/stage-data)
+[![Intel data](https://github.com/MosRat/arknights-agent-suite/actions/workflows/intel-data.yml/badge.svg)](https://github.com/MosRat/arknights-agent-suite/releases/tag/intel-data)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 面向《明日方舟》Windows PC 客户端的 **MIT 开源 Rust 工具集与 MCP 服务**。通过 `arknights-mcp`，AI Agent 可以在同一份画面上完成关外导航、逻辑格与战斗帧观测、经确认的部署/技能/撤退与 1 倍速精确控帧，并将录制 Trace 提炼为 `frame_exact` 配置在新局零漂移复刻。
@@ -12,7 +13,7 @@
 ## 核心特性
 
 - **单流捕获与逻辑帧时钟**：基于 Windows Graphics Capture（WGC）与内嵌 `fp24` 费用条分析，在同一帧画面上同步提供战斗态、逻辑帧与 3D 地图投影。
-- **20 个 MCP 工具 + 3 个资源**：原生支持 `stdio`、回环 Streamable HTTP（`--http`，强制 Bearer Token 与防 CSRF/DNS 重绑定）及 `--proxy` 桥接，实现**一次 UAC 提权、多客户端常驻复用**与跨连接并发急停（`session_abort`）。
+- **25 个 MCP 工具 + 4 个资源**：原生支持 `stdio`、回环 Streamable HTTP（`--http`，强制 Bearer Token 与防 CSRF/DNS 重绑定）及 `--proxy` 桥接，实现**一次 UAC 提权、多客户端常驻复用**与跨连接并发急停（`session_abort`），并内置离线关卡/干员/敌人情报查询（`intel_stage`、`intel_coverage`、`intel_operator`、`intel_enemy`、`intel_search`）与 `arknights://stage/intel` 资源。 [智能体操作手册](docs/AGENT_PLAYBOOK.md)
 - **关外导航到战内复刻闭环**：支持无关卡附着、`ui_grid` 归一化网格、`ui_click`、`session_set_stage`、`stage_enter`、`stage_restart` 与 `plan_replay` 逐动作复刻报告。
 - **Win32 左上角跟随浮窗（HUD）**：纯 Win32 透明鼠标穿透浮窗，不抢前台焦点、不遮挡点击命中、不污染 WGC 单窗口抓图，实时显示运行模式、关卡、帧号与最近 8 次调用日志。
 - **独立 MIT 地图包 + MAA 兼容**：每周自动打包上游 MIT 地图数据为约 **247 KiB** 单文件压缩包，一行命令 `sync-data` 同步；同时也完全兼容本机已有 MAA `resource/` 目录。
@@ -37,6 +38,8 @@ cargo build --release -p arknights-mcp
 
 ```powershell
 .\target\release\arknights-mcp.exe sync-data --manifest-url https://github.com/MosRat/arknights-agent-suite/releases/download/stage-data/manifest.json
+# 可选：同步筛选后的关卡/干员/敌人情报包
+.\target\release\arknights-mcp.exe sync-intel --manifest-url https://github.com/MosRat/arknights-agent-suite/releases/download/intel-data/manifest.json
 ```
 
 如本机已有 MAA，也可跳过同步，直接通过 `--data-dir` 或环境变量 `ARKNIGHTS_DATA_DIR` 指向其 `resource/` 目录。MCP 查找顺序为：`工具参数 data_dir` → `--data-dir` → `ARKNIGHTS_DATA_DIR` → 用户缓存目录。
@@ -55,7 +58,7 @@ Start-Process -Verb RunAs -FilePath $exe -ArgumentList "--http 127.0.0.1:2607 --
 - **仅支持 stdio 的客户端**：使用同一二进制启动 `--proxy http://127.0.0.1:2607/mcp --token-file <令牌文件路径>` 桥接。
 - **单机只读试用**：客户端也可直接以 `stdio` 模式启动 `arknights-mcp.exe --read-only`。
 
-完整客户端配置模板、工具参数、关外导航、浮窗验收与前台采样命令见 [MCP 使用指南](docs/MCP_USAGE.md)。
+完整客户端配置模板、工具参数、关外导航、浮窗验收与前台采样命令见 [MCP 使用指南](docs/MCP_USAGE.md)；推荐的低 Token 查情报与战斗执行流程见 [智能体操作手册](docs/AGENT_PLAYBOOK.md)，实测指标与评估见 [情报评估报告](docs/INTEL_EVAL_REPORT.md)。
 
 ---
 
@@ -65,10 +68,10 @@ Start-Process -Verb RunAs -FilePath $exe -ArgumentList "--http 127.0.0.1:2607 --
 | --- | --- |
 | `arknights-frame-ops` | 将战斗动作规划为键鼠、触控与等待步骤，纯跨平台、支持离线检查 |
 | `arknights-frame-win32` | 发现游戏窗口，读取帧率、UI 缩放与键位，在前台客户区执行物理扫描码与触控输入 |
-| `arknights-observe` | WGC 截屏、`fp24` 帧时钟、单文件 MIT 地图包 / MAA 目录加载、3D 投影与网格 PNG |
+| `arknights-observe` | WGC 截屏、`fp24` 帧时钟、单文件 MIT 地图包 / 筛选情报包 / MAA 目录加载、3D 投影与网格 PNG |
 | `arknights-plan` | 解析与静态校验 `frame_exact` 配置（兼容 MAA Copilot 扩展字段），从 Trace 提炼计划 |
 | `arknights-runtime` | 管理会话修订号、场上账本、确认屏障、1 倍速锁帧、关外导航、重开与复刻报告 |
-| `arknights-mcp` | 暴露 20 个工具与 3 个资源，提供 stdio / 回环 HTTP / proxy、Win32 HUD、审计与 `pack-data` / `sync-data` |
+| `arknights-mcp` | 暴露 25 个工具与 4 个资源，提供 stdio / 回环 HTTP / proxy、Win32 HUD、审计与 `pack-data`/`sync-data`、`pack-intel`/`sync-intel` |
 
 ---
 

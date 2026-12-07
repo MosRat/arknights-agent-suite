@@ -29,9 +29,32 @@ MCP 优先使用调用时传入的 `data_dir`，其次是 `--data-dir`、`ARKNIG
 
 默认缓存是 Windows 的 `%LOCALAPPDATA%/arknights-agent-suite/data` 或 Unix 的 `$XDG_DATA_HOME/arknights-agent-suite/data`。Unix 未设置 XDG 变量时使用 `$HOME/.local/share/arknights-agent-suite/data`。用 `sync-data --output DIR` 安装到其他目录时，可用 `--data-dir DIR` 启动服务。
 
+### 情报包与同步（`pack-intel` / `sync-intel`）
+
+`intel_stage`、`intel_coverage`、`intel_operator`、`intel_enemy`、`intel_search` 和 `arknights://stage/intel` 既支持直接读取本地 `ArknightsGameData` 目录，也支持通过 `sync-intel` 同步筛选压缩后的 `intel-pack.json.gz`：
+
+```powershell
+arknights-mcp sync-intel --manifest-url 'https://github.com/<OWNER>/<REPO>/releases/download/intel-data/manifest.json'
+```
+
+也可以设置 `ARKNIGHTS_INTEL_MANIFEST_URL`，或从本地 `ArknightsGameData` 检出目录按前缀筛选打包并离线安装：
+
+```powershell
+arknights-mcp pack-intel --input ./ArknightsGameData --output intel-pack.json.gz --manifest manifest.json --stage-prefixes main_,act,camp_,wk_,pro_,sub_,guide_,tr_,hard_,tough_
+arknights-mcp sync-intel --from-file intel-pack.json.gz --sha256 <SHA256>
+```
+
+`pack-intel` 自动过滤掉召唤物/陷阱、`isNotObtainable` 干员（可用 `--include-unobtainable` 保留）、未被引用的技能与攻击范围、纯剧情关及缺失地图文件，并裁剪关卡瓦片大矩阵与未定义敌人字段。默认安装缓存为 Windows 的 `%LOCALAPPDATA%/arknights-agent-suite/intel` 或 Unix 的 `$XDG_DATA_HOME/arknights-agent-suite/intel`，服务启动时自动发现。每周同步工作流（`.github/workflows/intel-data.yml`）会自动稀疏拉取上游并更新 `intel-data` 滚动 Release。
+
+先用 `intel_stage({"stage_id":"camp_01","detail":"summary"})` 查看每波的名义时间、出兵数、敌人 ID 和路线索引。摘要里的敌方属性数组按同一响应的 `enemy_stat_fields` 顺序排列。省略的 `mechanic_tags` 表示未识别到标签。用 `include_terrain:true` 读取地图坐标组。`ground_passable_only` 表示可通行但无法部署的格子，可能与出入口重合。旧版数据包缺少地形时，可更新数据包或指定完整游戏数据目录。
+
+`intel_coverage({"stage_id":"1-7","operator":"Kroos"})` 默认返回前五个合法部署方案，`top_k` 最大为 15。传入 `tile:[1,2]` 与 `direction:"Right"`（仅接受 `Up`/`Down`/`Left`/`Right`）可检查指定位置的越界情况、地形、非隐藏预设占用（隐藏预设以 `has_hidden_predefine_overlap` 单独标出）和覆盖路线。传入 `skill_index:1` 可使用对应已解锁技能范围（按当前 `elite`/`level` 校验解锁条件），技能没有独立范围时沿用基础范围。路线命中统计明确的起点、移动途经点、`appear_at_pos` 出现点和终点。查询单条路线时使用 `route_index`，并可用 `include_waves:false`、`include_enemies:false` 省去无关内容。[智能体操作手册](AGENT_PLAYBOOK.md)
+
+查询剿灭等长关卡时，可向 `intel_stage` 传入 `{"stage_id":"camp_01","wave_index":0,"include_routes":false}`。波次从 0 开始，敌人总数按必出 `count` 与随机条件分支 `conditional_count` 分别统计。时间以开战为起点，按脚本延迟和重复间隔估算。清场条件、随机分支和实际移动会影响抵达时间。`waves[].actions` 包含装置激活等非出兵事件，可用事件的 `key` 与预设装置的 `alias` 对照。
+
 ## 客户端配置
 
-**Claude Code** 在项目根目录的 `.mcp.json` 中添加以下配置。**Cursor** 在项目的 `.cursor/mcp.json` 中使用同一段配置。将二进制加入 PATH，或把 `command` 换为程序绝对路径。使用 MAA 时将 `<MAA_RESOURCE_DIR>` 换为资源目录，使用默认地图缓存时可省略整个 `env` 条目。连接后用 `tools/list` 检查 20 个工具。[Claude Code MCP 配置](https://code.claude.com/docs/en/mcp) · [Cursor MCP 配置](https://cursor.com/docs/context/mcp)
+**Claude Code** 在项目根目录的 `.mcp.json` 中添加以下配置。**Cursor** 在项目的 `.cursor/mcp.json` 中使用同一段配置。将二进制加入 PATH，或把 `command` 换为程序绝对路径。使用 MAA 时将 `<MAA_RESOURCE_DIR>` 换为资源目录，使用默认地图缓存时可省略整个 `env` 条目。连接后用 `tools/list` 检查 25 个工具。[Claude Code MCP 配置](https://code.claude.com/docs/en/mcp) · [Cursor MCP 配置](https://cursor.com/docs/context/mcp)
 
 ```json
 {
@@ -80,7 +103,7 @@ $maa = '<MAA_RESOURCE_DIR>'
 Start-Process -Verb RunAs -FilePath $exe -ArgumentList "--http 127.0.0.1:2607 --data-dir `"$maa`" --token-file `"$tokenFile`""
 ```
 
-服务显示监听地址后，在普通权限 PowerShell 中运行以下命令，再从此终端启动需要环境变量的客户端。健康检查返回 `ok: true`，连接后的 `tools/list` 返回 20 个工具。
+服务显示监听地址后，在普通权限 PowerShell 中运行以下命令，再从此终端启动需要环境变量的客户端。健康检查返回 `ok: true`，连接后的 `tools/list` 返回 25 个工具。
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:2607/health
@@ -150,6 +173,7 @@ tool_timeout_sec = 120
 | 参数 | 行为 |
 | --- | --- |
 | `--data-dir DIR` | 指定地图包、含包目录、MAA 资源目录或含 overview.json 的地图目录。工具参数优先，其次是 CLI、环境变量和默认缓存。 |
+| `--gamedata-dir DIR` | 指定 `ArknightsGameData` 根目录或 `gamedata/` 目录，供 `intel_stage`、`intel_coverage`、`intel_operator`、`intel_enemy`、`intel_search` 与 `arknights://stage/intel` 按需查询完整关卡波次、路线、干员与敌人情报（默认读取 `ARKNIGHTS_GAMEDATA_DIR` 或回退到 `--data-dir` / 缓存目录）。 |
 | `--read-only` | 允许附着、观察、地图、校验、内存导出和干跑复刻。拒绝绑定、战斗控制、重开、写盘导出和真实复刻。单次附着的 `read_only: true` 可进一步收紧权限。急停始终可用。 |
 | `--dry-run` | 强制写操作预览，返回 `planned_steps` 或逐动作 `Planned` 报告。干跑绑定只检查槽号和修订号。导出仅返回 JSON，复刻失败图也不落盘。两种模式同时开启时，写工具仍受只读限制。 |
 | `--audit-log FILE` | 以 JSONL 追加每次工具调用的时间戳、工具名、参数摘要、耗时、成功标志、错误码，以及可用的修订号与确认帧。父目录须存在。 |
@@ -193,7 +217,7 @@ while ($true) {
 6. **重开和复刻。** 在布局已核对的窗口调用 `stage_restart`。可先传 `dry_run: true` 在 `planned_steps` 中核对三个点击中心。默认等待离开战斗，复位时钟并等待新局出现可信的 `1x_paused`。新局须能进入开局暂停画面。设置 `wait_start_pause: false` 会在确认离场并派发开始点击后返回，跳过时钟复位和开局暂停等待。成功后场上表、槽位绑定和旧 Trace 条目清空，关卡、计划元信息和干员表保留。按名称部署的计划需先重新绑定槽位；按槽号录制的部署保留槽号。
 7. **验收。** 在新局相同起始条件下调用 `plan_replay({"plan_path":"plans/1-7.json"})`。真实执行前移除客户端配置中的全局只读或干跑参数并重启服务、重新附着。检查 `outcome: "Completed"`、各动作的 `status: "Confirmed"` 和 `drift_frames: 0`。续跑参数 `start_from_frame` 指定已执行前缀的末帧。仅在明确接受漂移时设置 `allow_frame_drift: true`。真实复刻可指定 `failure_screenshot_dir`；执行失败的结构化错误中，`report` 保留逐动作结果与现场上下文。
 
-可随时读取 `arknights://session/state`、`arknights://session/trace` 和 `arknights://stage/map`，资源 MIME 类型均为 `application/json`。使用 `session_status` 查看时钟可用性、最近状态、录制条目数和急停标记。客户端可在另一条未完成请求期间发送 `session_abort`。服务会立即置位共享急停信号，运行时在输入步骤和等待期间检查该信号。继续控制需要重新附着。
+可随时读取 `arknights://session/state`、`arknights://session/trace`、`arknights://stage/map` 和 `arknights://stage/intel`，资源 MIME 类型均为 `application/json`。`intel_stage`、`intel_coverage`、`intel_operator`、`intel_enemy`、`intel_search` 均为只读工具，可在未附着或 `--read-only` 模式下直接离线调用。使用 `session_status` 查看时钟可用性、最近状态、录制条目数和急停标记。客户端可在另一条未完成请求期间发送 `session_abort`。服务会立即置位共享急停信号，运行时在输入步骤和等待期间检查该信号。继续控制需要重新附着。
 
 ## 浮窗实机验收
 
