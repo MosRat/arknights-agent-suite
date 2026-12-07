@@ -54,7 +54,7 @@ arknights-mcp sync-intel --from-file intel-pack.json.gz --sha256 <SHA256>
 
 ## 客户端配置
 
-**Claude Code** 在项目根目录的 `.mcp.json` 中添加以下配置。**Cursor** 在项目的 `.cursor/mcp.json` 中使用同一段配置。将二进制加入 PATH，或把 `command` 换为程序绝对路径。使用 MAA 时将 `<MAA_RESOURCE_DIR>` 换为资源目录，使用默认地图缓存时可省略整个 `env` 条目。连接后用 `tools/list` 检查 25 个工具。[Claude Code MCP 配置](https://code.claude.com/docs/en/mcp) · [Cursor MCP 配置](https://cursor.com/docs/context/mcp)
+**Claude Code** 在项目根目录的 `.mcp.json` 中添加以下配置。**Cursor** 在项目的 `.cursor/mcp.json` 中使用同一段配置。将二进制加入 PATH，或把 `command` 换为程序绝对路径。使用 MAA 时将 `<MAA_RESOURCE_DIR>` 换为资源目录，使用默认地图缓存时可省略整个 `env` 条目。连接后用 `tools/list` 检查 28 个工具。[Claude Code MCP 配置](https://code.claude.com/docs/en/mcp) · [Cursor MCP 配置](https://cursor.com/docs/context/mcp)
 
 ```json
 {
@@ -103,7 +103,7 @@ $maa = '<MAA_RESOURCE_DIR>'
 Start-Process -Verb RunAs -FilePath $exe -ArgumentList "--http 127.0.0.1:2607 --data-dir `"$maa`" --token-file `"$tokenFile`""
 ```
 
-服务显示监听地址后，在普通权限 PowerShell 中运行以下命令，再从此终端启动需要环境变量的客户端。健康检查返回 `ok: true`，连接后的 `tools/list` 返回 25 个工具。
+服务显示监听地址后，在普通权限 PowerShell 中运行以下命令，再从此终端启动需要环境变量的客户端。健康检查返回 `ok: true`，连接后的 `tools/list` 返回 28 个工具。
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:2607/health
@@ -174,6 +174,7 @@ tool_timeout_sec = 120
 | --- | --- |
 | `--data-dir DIR` | 指定地图包、含包目录、MAA 资源目录或含 overview.json 的地图目录。工具参数优先，其次是 CLI、环境变量和默认缓存。 |
 | `--gamedata-dir DIR` | 指定 `ArknightsGameData` 根目录或 `gamedata/` 目录，供 `intel_stage`、`intel_coverage`、`intel_operator`、`intel_enemy`、`intel_search` 与 `arknights://stage/intel` 按需查询完整关卡波次、路线、干员与敌人情报（默认读取 `ARKNIGHTS_GAMEDATA_DIR` 或回退到 `--data-dir` / 缓存目录）。 |
+| `--profile FILE` | 指定玩家干员练度与预设编队档案路径（默认读取 `ARKNIGHTS_PROFILE` 或用户配置目录 `profile.json`），供 `squad_profile_get`、`squad_profile_update`、`squad_bind_batch` 以及 `intel_operator`/`intel_coverage`（`use_profile: true`）使用。 |
 | `--read-only` | 允许附着、观察、地图、校验、内存导出和干跑复刻。拒绝绑定、战斗控制、重开、写盘导出和真实复刻。单次附着的 `read_only: true` 可进一步收紧权限。急停始终可用。 |
 | `--dry-run` | 强制写操作预览，返回 `planned_steps` 或逐动作 `Planned` 报告。干跑绑定只检查槽号和修订号。导出仅返回 JSON，复刻失败图也不落盘。两种模式同时开启时，写工具仍受只读限制。 |
 | `--audit-log FILE` | 以 JSONL 追加每次工具调用的时间戳、工具名、参数摘要、耗时、成功标志、错误码，以及可用的修订号与确认帧。父目录须存在。 |

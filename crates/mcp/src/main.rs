@@ -14,7 +14,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "arknights-mcp [--read-only] [--dry-run] [--data-dir DIR] [--gamedata-dir DIR] [--audit-log FILE]
+const USAGE: &str = "arknights-mcp [--read-only] [--dry-run] [--data-dir DIR] [--gamedata-dir DIR] [--profile FILE] [--audit-log FILE]
 Serve newline-delimited MCP JSON-RPC on stdio (default).
   --http ADDR          Serve Streamable HTTP on a loopback address
   --proxy URL          Bridge stdio to a loopback http://HOST:PORT/mcp service
@@ -24,7 +24,8 @@ Serve newline-delimited MCP JSON-RPC on stdio (default).
   --read-only          Reject battle writes and live replay
   --dry-run            Preview writes without sending game input
   --data-dir DIR       Map pack or resource directory (default ARKNIGHTS_DATA_DIR, then cache)
-  --gamedata-dir DIR   ArknightsGameData directory for stage/operator/enemy intel (default ARKNIGHTS_GAMEDATA_DIR)
+  --gamedata-dir DIR   ArknightsGameData or intel-pack directory (default ARKNIGHTS_GAMEDATA_DIR, then cache)
+  --profile FILE       Player operator & squad preset profile JSON (default ARKNIGHTS_PROFILE, then config dir)
   --audit-log FILE     Append one JSON audit record per tool call
   --hud                Enable the Windows game HUD (default on for HTTP)
   --no-hud             Disable the HUD (default for stdio; neither flag applies to proxy)
@@ -100,6 +101,7 @@ fn run() -> io::Result<()> {
             Some("--dry-run") => opts.dry_run = true,
             Some("--data-dir") => opts.data_dir = Some(path(&mut args)?),
             Some("--gamedata-dir") => opts.gamedata_dir = Some(path(&mut args)?),
+            Some("--profile") => opts.profile_path = Some(path(&mut args)?),
             Some("--audit-log") => opts.audit_log = Some(path(&mut args)?),
             Some("--help" | "-h") => {
                 eprintln!("{USAGE}\n\n{}", data_cli::USAGE);
@@ -123,6 +125,7 @@ fn run() -> io::Result<()> {
             || opts.read_only
             || opts.dry_run
             || opts.gamedata_dir.is_some()
+            || opts.profile_path.is_some()
             || opts.audit_log.is_some()
         {
             return Err(io::Error::new(

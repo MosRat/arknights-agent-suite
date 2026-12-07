@@ -223,6 +223,21 @@ pub fn summarize_call(tool: &str, args: &Value) -> String {
             .or_else(|| args["delta_frames"].as_u64().map(|n| format!("+{n}F")))
             .unwrap_or_default(),
         "battle_skill" | "battle_retreat" | "squad_bind_slot" => unit(),
+        "squad_bind_batch" => args["squad_name"]
+            .as_str()
+            .map(compact)
+            .or_else(|| {
+                args["bindings"]
+                    .as_array()
+                    .map(|a| format!("{} slots", a.len()))
+            })
+            .unwrap_or_default(),
+        "squad_profile_get" => field("squad_name"),
+        "squad_profile_update" => {
+            let ops = args["operators"].as_object().map_or(0, |o| o.len());
+            let squads = args["squads"].as_object().map_or(0, |o| o.len());
+            format!("{ops} ops, {squads} squads")
+        }
         "battle_set_paused" => if args["paused"] == true {
             "pause"
         } else {
@@ -266,7 +281,10 @@ pub fn summarize_call(tool: &str, args: &Value) -> String {
 }
 
 fn sample(data: &Value) -> &Value {
-    data.get("sample").unwrap_or(&data["clock"]["sample"])
+    data.get("sample")
+        .or_else(|| data.get("clock").and_then(|c| c.get("sample")))
+        .or_else(|| data.get("summary"))
+        .unwrap_or(&Value::Null)
 }
 pub(crate) fn snapshot(data: &Value) -> Option<HudEvent> {
     let s = sample(data);

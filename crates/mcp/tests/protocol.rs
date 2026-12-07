@@ -183,7 +183,7 @@ fn complete_stdio_session_records_exports_restarts_and_replays() {
             assert_eq!(c.rpc("ping", json!({})), json!({}));
             let catalog = c.rpc("tools/list", json!({}));
             let tools = catalog["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 25);
+            assert_eq!(tools.len(), 28);
             for t in tools {
                 assert!(
                     t["description"].is_string()
@@ -837,5 +837,140 @@ fn intel_tools_and_resource_work_offline_and_in_read_only_mode() {
         assert_eq!(res["stage_id"], "test");
         assert_eq!(res["enemies"][0]["name"], "源石虫");
     });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn compact_state_range_overlay_profile_and_batch_binding_work_end_to_end() {
+    let dir = temp_file("phase3");
+    fs::create_dir_all(&dir).unwrap();
+    write_intel_fixture(&dir);
+    let profile_path = dir.join("profile.json");
+
+    // 1. Read-only mode permits squad_profile_get (missing file returns empty without creating it)
+    //    and rejects squad_profile_update and squad_bind_batch.
+    let ro_mock = Mock::new(obs(1, 0, OneXPaused), vec![]);
+    exercise(
+        &ro_mock,
+        ServerOptions {
+            read_only: true,
+            gamedata_dir: Some(dir.clone()),
+            profile_path: Some(profile_path.clone()),
+            ..Default::default()
+        },
+        |c| {
+            let empty = c.ok("squad_profile_get", json!({}));
+            assert_eq!(empty["exists"], false);
+            assert!(!profile_path.exists());
+            c.error(
+                "squad_profile_update",
+                json!({"operators":{"桃金娘":{"elite":1,"level":30,"skill_level":5}}}),
+                "ReadOnly",
+            );
+            let rev = c.ok("session_attach", json!({"stage_id":"test"}))["state_rev"].clone();
+            c.error(
+                "squad_bind_batch",
+                json!({"expected_rev":rev,"bindings":[{"slot_index":0,"operator_name":"桃金娘"}]}),
+                "ReadOnly",
+            );
+        },
+    );
+
+    // 2. Writable mode: update profile, query intel with use_profile, batch bind from squad preset,
+    //    verify compact & since_rev polling, and render range/preview overlay on observe_screen.
+    let mock = Mock::new(obs(1, 0, OneXPaused), vec![]);
+    exercise(
+        &mock,
+        ServerOptions {
+            gamedata_dir: Some(dir.clone()),
+            profile_path: Some(profile_path.clone()),
+            ..Default::default()
+        },
+        |c| {
+            let updated = c.ok(
+                "squad_profile_update",
+                json!({
+                    "operators": { "桃金娘": { "elite": 0, "level": 35, "skill_index": 1, "skill_level": 1 } },
+                    "squads": { "farm": [{ "slot_index": 0, "operator_name": "桃金娘" }, { "slot_index": 1, "operator_name": "山" }] }
+                }),
+            );
+            assert_eq!(updated["written"], true);
+            assert!(profile_path.is_file());
+
+            let op_prof = c.ok(
+                "intel_operator",
+                json!({"operator":"桃金娘","use_profile":true}),
+            );
+            assert_eq!(op_prof["evaluated_at"]["level"], 35);
+
+            let rev = c.ok("session_attach", json!({"stage_id":"test"}))["state_rev"]
+                .as_u64()
+                .unwrap();
+
+            // Atomic batch bind rejects duplicates without mutating state_rev.
+            c.error(
+                "squad_bind_batch",
+                json!({
+                    "expected_rev": rev,
+                    "bindings": [
+                        {"slot_index": 0, "operator_name": "桃金娘"},
+                        {"slot_index": 0, "operator_name": "山"}
+                    ]
+                }),
+                "UnresolvedTarget",
+            );
+
+            // Bind whole squad preset in one revision.
+            let bound = c.ok(
+                "squad_bind_batch",
+                json!({"expected_rev": rev, "squad_name": "farm"}),
+            );
+            let new_rev = bound["state_rev"].as_u64().unwrap();
+            assert!(new_rev > rev);
+
+            // Compact state and conditional since_rev polling.
+            let compact = c.ok("observe_state", json!({"detail":"compact"}));
+            assert_eq!(compact["summary"]["can_step_frames"], true);
+            assert_eq!(compact["summary"]["bound_slot_count"], 2);
+            assert_eq!(compact["slots"][0]["operator_name"], "桃金娘");
+            assert_eq!(compact["slots"][1]["operator_name"], "山");
+
+            let unchanged = c.ok("observe_state", json!({"since_rev": new_rev}));
+            assert_eq!(unchanged["unchanged"], true);
+            assert_eq!(unchanged["state_rev"], new_rev);
+
+            // Screen capture with preview_deploy range overlay renders PNG cleanly.
+            let screen = c.tool(
+                "observe_screen",
+                json!({
+                    "overlay": "tile_grid",
+                    "max_width": 80,
+                    "show_ranges": true,
+                    "preview_deploy": { "operator_name": "桃金娘", "tile": [0, 1], "direction": "Right" }
+                }),
+            );
+            assert_ne!(screen["isError"], true, "{screen}");
+            let meta = text_data(&screen);
+            assert_eq!(meta["range_overlays_drawn"], 1);
+            assert_eq!(screen["content"][1]["mimeType"], "image/png");
+
+            // Out-of-bounds preview origin is rejected.
+            c.error(
+                "observe_screen",
+                json!({
+                    "preview_deploy": { "operator_name": "桃金娘", "tile": [99, 99], "direction": "Right" }
+                }),
+                "InvalidArguments",
+            );
+
+            // Corrupt profile surfaces ProfileError when use_profile:true is requested.
+            fs::write(&profile_path, b"{not valid json").unwrap();
+            c.error(
+                "intel_operator",
+                json!({"operator":"桃金娘","use_profile":true}),
+                "ProfileError",
+            );
+        },
+    );
     let _ = fs::remove_dir_all(&dir);
 }

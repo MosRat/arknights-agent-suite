@@ -53,9 +53,10 @@ jobs:
       - name: Assemble distribution
         shell: bash
         run: |
-          mkdir -p dist/docs
+          mkdir -p dist/docs dist/skills/arknights-mcp
           cp README.md README.zh-CN.md LICENSE THIRD-PARTY-NOTICES.md dist/
           cp docs/MCP_USAGE.md docs/AGENT_PLAYBOOK.md dist/docs/
+          cp skills/arknights-mcp/SKILL.md dist/skills/arknights-mcp/
           cp target/${{ matrix.target }}/release/arknights-mcp${{ runner.os == 'Windows' && '.exe' || '' }} dist/
       - if: runner.os == 'Windows'
         run: Compress-Archive -Path dist/* -DestinationPath ${{ matrix.archive }}

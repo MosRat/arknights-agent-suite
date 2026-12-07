@@ -1,14 +1,17 @@
-use crate::{base64, catalog, *};
+use crate::{base64, catalog, profile, *};
 use arknights_observe::{
     intel::{IntelProvider, OperatorIntelOptions, SearchKind, StageIntelOptions},
-    overlay::OverlayMode,
+    overlay::{OverlayMode, UnitOverlay},
     projection::ViewMode,
+    vision::{Binding, SlotState},
 };
 use arknights_plan::{
-    DistillOptions, Outcome, PlanDocument, StageMap, TileKind, compile, distill_trace_to_plan,
+    Direction, DistillOptions, GridPos, Outcome, PlanDocument, StageMap, TileKind, compile,
+    distill_trace_to_plan,
 };
 use arknights_runtime::{
-    ClickCoords, DeployTarget, EnterConfig, ReplayOptions, UiClickOptions, UnitTarget,
+    ClickCoords, DeployTarget, DeploymentMeta, EnterConfig, ReplayOptions, StateSnapshot,
+    UiClickOptions, UnitTarget, barrier::ensure_paused_barrier,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -399,6 +402,242 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
         Ok(Value::Object(result))
     }
 
+    fn state_summary(
+        state: &StateSnapshot,
+        meta: &std::collections::BTreeMap<String, DeploymentMeta>,
+    ) -> (Value, Value) {
+        let can_step = ensure_paused_barrier(&state.sample, None).is_ok();
+        let occupied_slots = state
+            .slots
+            .iter()
+            .filter(|s| s.state == SlotState::Occupied)
+            .count();
+        let bound_slots = state
+            .slots
+            .iter()
+            .filter(|s| matches!(s.binding, Binding::Bound { .. }))
+            .count();
+        let mut details = serde_json::Map::new();
+        for (name, &pos) in &state.deployed {
+            if let Some(m) = meta.get(name) {
+                details.insert(
+                    name.clone(),
+                    json!({
+                        "tile": m.tile,
+                        "direction": m.direction,
+                        "deployed_frame": m.deployed_frame,
+                        "on_field_frames": state.sample.elapsed_frames.saturating_sub(m.deployed_frame),
+                        "source": m.source
+                    }),
+                );
+            } else {
+                details.insert(name.clone(), json!({"tile": pos}));
+            }
+        }
+        let elapsed_sec = ((state.sample.elapsed_frames as f64 / 30.0) * 100.0).round() / 100.0;
+        let summary = json!({
+            "can_step_frames": can_step,
+            "battle_state": state.sample.battle_state.as_str(),
+            "elapsed_frames": state.sample.elapsed_frames,
+            "elapsed_sec": elapsed_sec,
+            "cursor_blocked": state.sample.cursor_blocked,
+            "deployed_count": state.deployed.len(),
+            "occupied_slot_count": occupied_slots,
+            "bound_slot_count": bound_slots
+        });
+        (summary, Value::Object(details))
+    }
+
+    fn format_state_response(
+        state: &StateSnapshot,
+        meta: &std::collections::BTreeMap<String, DeploymentMeta>,
+        compact: bool,
+        since_rev: Option<u64>,
+    ) -> Value {
+        let (summary, deployed_details) = Self::state_summary(state, meta);
+        if since_rev == Some(state.state_rev) {
+            return json!({
+                "unchanged": true,
+                "state_rev": state.state_rev,
+                "frame_id": state.sample.frame_id,
+                "summary": summary
+            });
+        }
+        if compact {
+            let slots: Vec<Value> = state
+                .slots
+                .iter()
+                .map(|s| {
+                    let mut row = json!({"index": s.index, "state": s.state});
+                    if let Binding::Bound { name, .. } = &s.binding {
+                        row["operator_name"] = json!(name);
+                    }
+                    row
+                })
+                .collect();
+            return json!({
+                "state_rev": state.state_rev,
+                "frame_id": state.sample.frame_id,
+                "elapsed_frames": state.sample.elapsed_frames,
+                "battle_state": state.sample.battle_state.as_str(),
+                "cursor_blocked": state.sample.cursor_blocked,
+                "summary": summary,
+                "deployed_details": deployed_details,
+                "slots": slots
+            });
+        }
+        let mut data = json!(state);
+        data["summary"] = summary;
+        data["deployed_details"] = deployed_details;
+        data
+    }
+
+    fn profile_investment(
+        &self,
+        operator: &str,
+        use_profile: bool,
+    ) -> Result<Option<profile::OperatorInvestment>, ToolError> {
+        if !use_profile {
+            return Ok(None);
+        }
+        let (prof, _) = self.profile.load().map_err(|e| {
+            ToolError::new(
+                "ProfileError",
+                e.to_string(),
+                "Check --profile or ARKNIGHTS_PROFILE JSON syntax and schema_version.",
+            )
+        })?;
+        Ok(prof.operators.get(operator).cloned().or_else(|| {
+            let needle = operator.trim();
+            prof.operators
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(needle))
+                .map(|(_, v)| v.clone())
+        }))
+    }
+
+    fn build_unit_overlays(
+        &mut self,
+        show_ranges: bool,
+        preview: Option<&Value>,
+    ) -> Result<(Vec<UnitOverlay>, Vec<String>), ToolError> {
+        if !show_ranges && preview.is_none() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let (width, height, deployed_meta) = {
+            let s = self.session()?;
+            let map = s.map_opt().ok_or_else(|| {
+                ToolError::new(
+                    "NoStageLoaded",
+                    "range overlay requires a loaded stage",
+                    "Call session_set_stage first.",
+                )
+            })?;
+            (map.width, map.height, s.deployed_meta())
+        };
+        let mut overlays = Vec::new();
+        let mut skipped = Vec::new();
+
+        if show_ranges {
+            for (name, meta) in deployed_meta {
+                if name.starts_with("slot[") || meta.direction == Direction::None {
+                    skipped.push(name);
+                    continue;
+                }
+                let opts = self
+                    .profile_investment(&name, true)
+                    .ok()
+                    .flatten()
+                    .map(|p| OperatorIntelOptions {
+                        elite: p.elite,
+                        level: p.level,
+                        skill_level: p.skill_level,
+                    })
+                    .unwrap_or_default();
+                let range = self
+                    .with_intel(None, None, |p| p.operator_intel(&name, opts))
+                    .ok()
+                    .and_then(|op| op.attack_range_right);
+                let Some(offsets) = range else {
+                    skipped.push(name);
+                    continue;
+                };
+                let covered_tiles = crate::coverage::rotate_and_clip(
+                    &offsets,
+                    meta.tile,
+                    meta.direction,
+                    width,
+                    height,
+                );
+                overlays.push(UnitOverlay {
+                    label: name,
+                    tile: meta.tile,
+                    direction: meta.direction,
+                    covered_tiles,
+                    is_preview: false,
+                });
+            }
+        }
+
+        if let Some(p) = preview {
+            let op_name = p["operator_name"].as_str().unwrap();
+            let [x, y]: [i32; 2] = serde_json::from_value(p["tile"].clone())
+                .map_err(|e| ToolError::invalid(format!("preview_deploy.tile: {e}")))?;
+            if !(0..width).contains(&x) || !(0..height).contains(&y) {
+                return Err(ToolError::invalid(format!(
+                    "preview_deploy.tile [{x},{y}] is outside stage bounds {width}x{height}"
+                )));
+            }
+            let dir: Direction = serde_json::from_value(p["direction"].clone())
+                .map_err(|e| ToolError::invalid(format!("preview_deploy.direction: {e}")))?;
+            let skill_index = p["skill_index"].as_u64().map(|n| n as usize);
+            let prof = self.profile_investment(op_name, true).ok().flatten();
+            let opts = prof
+                .as_ref()
+                .map(|p| OperatorIntelOptions {
+                    elite: p.elite,
+                    level: p.level,
+                    skill_level: p.skill_level,
+                })
+                .unwrap_or_default();
+            let op = self.with_intel(None, None, |prov| prov.operator_intel(op_name, opts))?;
+            let offsets = if let Some(si) = skill_index {
+                op.skills
+                    .iter()
+                    .find(|s| s.index == si)
+                    .ok_or_else(|| {
+                        ToolError::invalid(format!("skill {si} unavailable for {}", op.name))
+                    })?
+                    .range_right
+                    .as_ref()
+                    .or(op.attack_range_right.as_ref())
+            } else {
+                op.attack_range_right.as_ref()
+            }
+            .ok_or_else(|| {
+                ToolError::new(
+                    "IntelNotFound",
+                    format!("attack range unavailable for {op_name}"),
+                    "Configure --gamedata-dir or run `arknights-mcp sync-intel`.",
+                )
+            })?;
+            let tile = GridPos { x, y };
+            let covered_tiles = crate::coverage::rotate_and_clip(offsets, tile, dir, width, height);
+            let label = match skill_index {
+                Some(si) => format!("P:S{si}"),
+                None => "PREVIEW".into(),
+            };
+            overlays.push(UnitOverlay {
+                label,
+                tile,
+                direction: dir,
+                covered_tiles,
+                is_preview: true,
+            });
+        }
+        Ok((overlays, skipped))
+    }
+
     pub(crate) fn resource(&mut self, uri: &str) -> Result<Value, ToolError> {
         match uri {
             "arknights://session/state" => Ok(json!(self.session()?.state()?)),
@@ -493,7 +732,17 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
                 self.session()?.abort_signal().abort();
                 json!({"aborted":true})
             }
-            "observe_state" => json!(self.session()?.state()?),
+            "observe_state" => {
+                let s = self.session()?;
+                let state = s.state()?;
+                let meta = s.deployed_meta();
+                Self::format_state_response(
+                    &state,
+                    &meta,
+                    args["detail"] == "compact",
+                    args["since_rev"].as_u64(),
+                )
+            }
             "observe_screen" => {
                 let overlay = match args["overlay"].as_str() {
                     Some("none") => OverlayMode::None,
@@ -506,12 +755,27 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
                 } else {
                     ViewMode::Normal
                 };
-                let (state, bytes) = self.session()?.screen_mode(
-                    mode,
-                    overlay,
-                    a.get::<Option<u32>>("max_width")?.unwrap_or(1280),
-                )?;
-                let mut data = json!(state);
+                let show_ranges = args["show_ranges"] == true;
+                let preview = args.get("preview_deploy");
+                let (units, skipped) = self.build_unit_overlays(show_ranges, preview)?;
+                let (state, bytes, meta) = {
+                    let s = self.session()?;
+                    let (state, bytes) = s.screen_with_units(
+                        mode,
+                        overlay,
+                        a.get::<Option<u32>>("max_width")?.unwrap_or(1280),
+                        &units,
+                    )?;
+                    let meta = s.deployed_meta();
+                    (state, bytes, meta)
+                };
+                let mut data = Self::format_state_response(&state, &meta, false, None);
+                if show_ranges || preview.is_some() {
+                    data["range_overlays_drawn"] = json!(units.len());
+                    if !skipped.is_empty() {
+                        data["range_overlays_skipped"] = json!(skipped);
+                    }
+                }
                 if let Some(path) = args["save_path"].as_str() {
                     if !dry {
                         fs::write(path, &bytes)?;
@@ -536,11 +800,21 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
                 }
                 let gd: Option<PathBuf> = a.get("gamedata_dir")?;
                 let dd: Option<PathBuf> = a.get("data_dir")?;
+                let prof = self.profile_investment(operator, args["use_profile"] == true)?;
                 let opts = OperatorIntelOptions {
-                    elite: a.get("elite")?,
-                    level: a.get("level")?,
-                    skill_level: a.get("skill_level")?,
+                    elite: a
+                        .get::<Option<u8>>("elite")?
+                        .or(prof.as_ref().and_then(|p| p.elite)),
+                    level: a
+                        .get::<Option<u32>>("level")?
+                        .or(prof.as_ref().and_then(|p| p.level)),
+                    skill_level: a
+                        .get::<Option<u8>>("skill_level")?
+                        .or(prof.as_ref().and_then(|p| p.skill_level)),
                 };
+                let skill_index = a
+                    .get::<Option<usize>>("skill_index")?
+                    .or(prof.as_ref().and_then(|p| p.skill_index));
                 let (stage, op) = self.with_intel(gd.as_ref(), dd.as_ref(), |p| {
                     Ok((
                         p.stage_intel(
@@ -558,22 +832,115 @@ impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
                     &op,
                     tile,
                     direction,
-                    a.get("skill_index")?,
+                    skill_index,
                     args["top_k"].as_u64().unwrap_or(5) as usize,
                 )?
             }
             "intel_operator" => {
                 let query: String = a.get("operator")?;
+                let prof = self.profile_investment(&query, args["use_profile"] == true)?;
                 let opts = OperatorIntelOptions {
-                    elite: a.get("elite")?,
-                    level: a.get("level")?,
-                    skill_level: a.get("skill_level")?,
+                    elite: a
+                        .get::<Option<u8>>("elite")?
+                        .or(prof.as_ref().and_then(|p| p.elite)),
+                    level: a
+                        .get::<Option<u32>>("level")?
+                        .or(prof.as_ref().and_then(|p| p.level)),
+                    skill_level: a
+                        .get::<Option<u8>>("skill_level")?
+                        .or(prof.as_ref().and_then(|p| p.skill_level)),
                 };
                 let gd: Option<PathBuf> = a.get("gamedata_dir")?;
                 let dd: Option<PathBuf> = a.get("data_dir")?;
                 json!(self.with_intel(gd.as_ref(), dd.as_ref(), |p| {
                     p.operator_intel(&query, opts)
                 })?)
+            }
+            "squad_bind_batch" => {
+                let list: Vec<(usize, String)> =
+                    if let Some(squad_name) = args["squad_name"].as_str() {
+                        let (prof, _) = self.profile.load().map_err(|e| {
+                            ToolError::new(
+                                "ProfileError",
+                                e.to_string(),
+                                "Check --profile or ARKNIGHTS_PROFILE.",
+                            )
+                        })?;
+                        let slots = prof.squads.get(squad_name).ok_or_else(|| {
+                            ToolError::new(
+                                "ProfileNotFound",
+                                format!("squad {squad_name:?} not found in profile"),
+                                "Use squad_profile_get or squad_profile_update first.",
+                            )
+                        })?;
+                        slots
+                            .iter()
+                            .map(|b| (b.slot_index, b.operator_name.clone()))
+                            .collect()
+                    } else {
+                        let bindings: Vec<profile::SquadSlotBinding> = a.get("bindings")?;
+                        bindings
+                            .into_iter()
+                            .map(|b| (b.slot_index, b.operator_name))
+                            .collect()
+                    };
+                json!(self.session()?.action(
+                    BattleAction::BindBatch(list),
+                    a.get("expected_rev")?,
+                    dry
+                )?)
+            }
+            "squad_profile_get" => {
+                let (prof, exists) = self.profile.load().map_err(|e| {
+                    ToolError::new(
+                        "ProfileError",
+                        e.to_string(),
+                        "Check --profile or ARKNIGHTS_PROFILE.",
+                    )
+                })?;
+                let path = self.profile.path().map(|p| p.display().to_string());
+                if let Some(squad_name) = args["squad_name"].as_str() {
+                    let slots = prof.squads.get(squad_name).ok_or_else(|| {
+                        ToolError::new(
+                            "ProfileNotFound",
+                            format!("squad {squad_name:?} not found in profile"),
+                            "Use squad_profile_get({}) to list available squads.",
+                        )
+                    })?;
+                    json!({"exists": exists, "path": path, "squad_name": squad_name, "bindings": slots})
+                } else if let Some(operator) = args["operator"].as_str() {
+                    let inv = prof.operators.get(operator).ok_or_else(|| {
+                        ToolError::new(
+                            "ProfileNotFound",
+                            format!("operator {operator:?} not found in profile"),
+                            "Use squad_profile_get({}) to list saved operators.",
+                        )
+                    })?;
+                    json!({"exists": exists, "path": path, "operator": operator, "investment": inv})
+                } else {
+                    json!({"exists": exists, "path": path, "profile": prof})
+                }
+            }
+            "squad_profile_update" => {
+                let patch: profile::ProfileUpdate = serde_json::from_value(args.clone())
+                    .map_err(|e| ToolError::invalid(e.to_string()))?;
+                let updated = self.profile.update(patch, dry).map_err(|e| {
+                    if e.kind() == io::ErrorKind::InvalidInput {
+                        ToolError::invalid(e.to_string())
+                    } else {
+                        ToolError::new(
+                            "ProfileError",
+                            e.to_string(),
+                            "Check --profile path permissions and JSON validity.",
+                        )
+                    }
+                })?;
+                json!({
+                    "dry_run": dry,
+                    "written": !dry,
+                    "path": self.profile.path().map(|p| p.display().to_string()),
+                    "profile": updated
+                })
             }
             "intel_enemy" => {
                 let query: String = a.get("enemy")?;

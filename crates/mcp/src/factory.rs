@@ -1,6 +1,6 @@
 use arknights_observe::{
     data::{ExternalMaaResourceProvider, ResourceProvider, StageData},
-    overlay::OverlayMode,
+    overlay::{OverlayMode, UnitOverlay},
     projection::ViewMode,
 };
 use arknights_plan::{CompiledPlan, Direction, GridPos, ReplayReport, SessionTrace, StageMap};
@@ -8,6 +8,7 @@ use arknights_runtime::*;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
 };
@@ -30,6 +31,7 @@ pub struct AttachOptions {
 
 pub enum BattleAction {
     Bind(usize, String),
+    BindBatch(Vec<(usize, String)>),
     Pause(bool),
     Delta(u64),
     Advance(u64),
@@ -69,6 +71,9 @@ pub trait SessionHandle {
     fn map_opt(&self) -> Option<&StageMap> {
         Some(self.map())
     }
+    fn deployed_meta(&self) -> BTreeMap<String, DeploymentMeta> {
+        BTreeMap::new()
+    }
     fn screen_mode(
         &mut self,
         view: ViewMode,
@@ -81,6 +86,18 @@ pub trait SessionHandle {
             overlay == OverlayMode::Full,
             width,
         )
+    }
+    fn screen_with_units(
+        &mut self,
+        view: ViewMode,
+        overlay: OverlayMode,
+        width: u32,
+        units: &[UnitOverlay],
+    ) -> Result<(StateSnapshot, Vec<u8>), RuntimeError> {
+        if units.is_empty() {
+            return self.screen_mode(view, overlay, width);
+        }
+        Err(unsupported())
     }
     fn set_stage(&mut self, _id: String, _stage: StageData) -> Result<(), RuntimeError> {
         Err(unsupported())
@@ -133,6 +150,7 @@ impl<C: ClockBackend, I: InputBackend> SessionHandle for AgentSession<C, I> {
     ) -> Result<ActionReceipt, RuntimeError> {
         match action {
             BattleAction::Bind(i, n) => self.bind_slot_with_preview(i, n, rev, dry),
+            BattleAction::BindBatch(list) => self.bind_slots_with_preview(&list, rev, dry),
             BattleAction::Pause(true) => self.pause(rev, dry),
             BattleAction::Pause(false) => self.resume(rev, dry),
             BattleAction::Delta(n) => self.advance_delta(n, rev, dry),
@@ -171,6 +189,9 @@ impl<C: ClockBackend, I: InputBackend> SessionHandle for AgentSession<C, I> {
     fn map_opt(&self) -> Option<&StageMap> {
         self.stage_opt().map(|s| &s.map)
     }
+    fn deployed_meta(&self) -> BTreeMap<String, DeploymentMeta> {
+        self.roster().deployed_meta().clone()
+    }
     fn screen_mode(
         &mut self,
         view: ViewMode,
@@ -178,6 +199,15 @@ impl<C: ClockBackend, I: InputBackend> SessionHandle for AgentSession<C, I> {
         width: u32,
     ) -> Result<(StateSnapshot, Vec<u8>), RuntimeError> {
         self.observe_screen_mode(view, overlay, Some(width))
+    }
+    fn screen_with_units(
+        &mut self,
+        view: ViewMode,
+        overlay: OverlayMode,
+        width: u32,
+        units: &[UnitOverlay],
+    ) -> Result<(StateSnapshot, Vec<u8>), RuntimeError> {
+        self.observe_screen_with_units(view, overlay, units, Some(width))
     }
     fn set_stage(&mut self, id: String, stage: StageData) -> Result<(), RuntimeError> {
         self.set_stage(id, stage);

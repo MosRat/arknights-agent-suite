@@ -1,7 +1,35 @@
 use crate::error::ToolError;
 use arknights_observe::intel::{OperatorIntel, StageIntel};
+use arknights_plan::{Direction, GridPos};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) fn rotate_and_clip(
+    offsets: &[[i32; 2]],
+    origin: GridPos,
+    direction: Direction,
+    width: i32,
+    height: i32,
+) -> Vec<GridPos> {
+    let mut tiles = BTreeSet::new();
+    for &[dx, dy] in offsets {
+        let (dx, dy) = (i64::from(dx), i64::from(dy));
+        let (a, b) = match direction {
+            Direction::Up => (dy, -dx),
+            Direction::Down => (-dy, dx),
+            Direction::Left => (-dx, -dy),
+            Direction::Right | Direction::None => (dx, dy),
+        };
+        let (col, row) = (i64::from(origin.x) + a, i64::from(origin.y) + b);
+        if (0..i64::from(width)).contains(&col) && (0..i64::from(height)).contains(&row) {
+            tiles.insert(GridPos {
+                x: col as i32,
+                y: row as i32,
+            });
+        }
+    }
+    tiles.into_iter().collect()
+}
 
 pub(crate) fn evaluate(
     stage: &StageIntel,

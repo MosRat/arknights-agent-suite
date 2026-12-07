@@ -10,6 +10,7 @@ mod catalog;
 mod coverage;
 mod error;
 mod factory;
+mod profile;
 mod protocol;
 mod tools;
 use arknights_observe::intel::IntelProvider;
@@ -29,6 +30,7 @@ pub struct ServerOptions {
     pub dry_run: bool,
     pub data_dir: Option<PathBuf>,
     pub gamedata_dir: Option<PathBuf>,
+    pub profile_path: Option<PathBuf>,
     pub audit_log: Option<PathBuf>,
     pub hud: bool,
 }
@@ -66,6 +68,7 @@ pub struct Server<F, S: SessionHandle + ?Sized = dyn SessionHandle> {
     options: ServerOptions,
     live: Option<LiveSession<S>>,
     intel: Option<IntelProvider>,
+    profile: profile::ProfileStore,
     interrupt: Arc<Mutex<Interrupt>>,
     audit: audit::Audit,
     hud: HudHandle,
@@ -74,11 +77,13 @@ pub struct Server<F, S: SessionHandle + ?Sized = dyn SessionHandle> {
 impl<S: SessionHandle + ?Sized, F: SessionFactory<S>> Server<F, S> {
     pub fn new(factory: F, options: ServerOptions) -> io::Result<Self> {
         let audit = audit::Audit::open(options.audit_log.as_deref())?;
+        let profile = profile::ProfileStore::resolve(options.profile_path.as_deref());
         Ok(Self {
             factory,
             options,
             live: None,
             intel: None,
+            profile,
             interrupt: Default::default(),
             audit,
             hud: HudHandle::disabled(),

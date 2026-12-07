@@ -6,8 +6,24 @@ use arknights_observe::{
         portrait_candidates,
     },
 };
-use arknights_plan::GridPos;
+use arknights_plan::{Direction, GridPos};
+use serde::Serialize;
 use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeploymentSource {
+    Live,
+    ReplayPrefix,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DeploymentMeta {
+    pub tile: GridPos,
+    pub direction: Direction,
+    pub deployed_frame: u64,
+    pub source: DeploymentSource,
+}
 
 #[derive(Debug, Clone)]
 pub enum DeployTarget {
@@ -23,6 +39,7 @@ pub enum UnitTarget {
 #[derive(Default, Clone)]
 pub struct FieldRoster {
     deployed: BTreeMap<String, GridPos>,
+    meta: BTreeMap<String, DeploymentMeta>,
     occupants: BTreeMap<GridPos, String>,
     bindings: BTreeMap<usize, String>,
     templates: Vec<PortraitTemplate>,
@@ -30,6 +47,9 @@ pub struct FieldRoster {
 impl FieldRoster {
     pub fn deployed(&self) -> &BTreeMap<String, GridPos> {
         &self.deployed
+    }
+    pub fn deployed_meta(&self) -> &BTreeMap<String, DeploymentMeta> {
+        &self.meta
     }
     pub fn occupant(&self, pos: GridPos) -> Option<&str> {
         self.occupants.get(&pos).map(String::as_str)
@@ -109,19 +129,37 @@ impl FieldRoster {
         }
         Ok(())
     }
-    pub(crate) fn deploy(&mut self, name: String, pos: GridPos) -> Result<(), RuntimeError> {
+    pub(crate) fn deploy_with_meta(
+        &mut self,
+        name: String,
+        pos: GridPos,
+        direction: Direction,
+        deployed_frame: u64,
+        source: DeploymentSource,
+    ) -> Result<(), RuntimeError> {
         self.check_deploy(&name, pos)?;
         self.deployed.insert(name.clone(), pos);
+        self.meta.insert(
+            name.clone(),
+            DeploymentMeta {
+                tile: pos,
+                direction,
+                deployed_frame,
+                source,
+            },
+        );
         self.occupants.insert(pos, name);
         Ok(())
     }
     pub(crate) fn retreat(&mut self, pos: GridPos) {
         if let Some(name) = self.occupants.remove(&pos) {
             self.deployed.remove(&name);
+            self.meta.remove(&name);
         }
     }
     pub(crate) fn clear_field(&mut self) {
         self.deployed.clear();
+        self.meta.clear();
         self.occupants.clear();
     }
     pub(crate) fn tile(&self, target: &UnitTarget) -> Result<GridPos, RuntimeError> {

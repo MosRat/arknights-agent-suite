@@ -2,7 +2,7 @@ use crate::{
     AbortSignal, ExecutionTiming, RuntimeError, StepperConfig,
     backend::{ClockBackend, InputBackend},
     barrier::{Controller, ensure_paused_barrier, require},
-    roster::{DeployTarget, FieldRoster, UnitTarget},
+    roster::{DeployTarget, DeploymentSource, FieldRoster, UnitTarget},
 };
 use arknights_frame_ops::{
     Action, ClientSize, DeployParams, FrameAdvance, OperatorAction, Point, Step, Timing,
@@ -11,7 +11,7 @@ use arknights_observe::{
     analysis::scanner::BattleState,
     clock::{ClockSample, Observation},
     data::StageData,
-    overlay::{OverlayMode, render_screen, screen_png},
+    overlay::{OverlayMode, UnitOverlay, render_screen, render_screen_with_units, screen_png},
     projection::{Projection, ViewMode},
     vision::{Binding, PortraitTemplate, Slot},
 };
@@ -134,8 +134,12 @@ impl<C: ClockBackend, I: InputBackend> AgentSession<C, I> {
         })
     }
     pub fn set_stage(&mut self, stage_name: impl Into<String>, stage: StageData) {
+        let stage_name = stage_name.into();
+        if !self.trace.stage_name.is_empty() && self.trace.stage_name != stage_name {
+            self.roster.clear_field();
+        }
         self.stage = Some(stage);
-        self.trace.stage_name = stage_name.into();
+        self.trace.stage_name = stage_name;
         self.control.revision += 1;
     }
     pub fn trace(&self) -> &SessionTrace {
@@ -246,9 +250,26 @@ impl<C: ClockBackend, I: InputBackend> AgentSession<C, I> {
         overlay: OverlayMode,
         max_width: Option<u32>,
     ) -> Result<(StateSnapshot, Vec<u8>), RuntimeError> {
+        self.observe_screen_with_units(view, overlay, &[], max_width)
+    }
+    pub fn observe_screen_with_units(
+        &mut self,
+        view: ViewMode,
+        overlay: OverlayMode,
+        units: &[UnitOverlay],
+        max_width: Option<u32>,
+    ) -> Result<(StateSnapshot, Vec<u8>), RuntimeError> {
         let o = self.observe()?;
-        let png = render_screen(&o, self.stage_opt(), view, &self.slots, max_width, overlay)
-            .map_err(RuntimeError::Io)?;
+        let png = render_screen_with_units(
+            &o,
+            self.stage_opt(),
+            view,
+            &self.slots,
+            units,
+            max_width,
+            overlay,
+        )
+        .map_err(RuntimeError::Io)?;
         Ok((self.snapshot(o), png))
     }
     pub(crate) fn checked(&mut self, expected_rev: u64) -> Result<Observation, RuntimeError> {
@@ -302,17 +323,55 @@ impl<C: ClockBackend, I: InputBackend> AgentSession<C, I> {
         expected_rev: u64,
         dry_run: bool,
     ) -> Result<ActionReceipt, RuntimeError> {
+        self.bind_slots_with_preview(&[(slot_index, operator_name)], expected_rev, dry_run)
+    }
+    pub fn bind_slots_with_preview(
+        &mut self,
+        bindings: &[(usize, String)],
+        expected_rev: u64,
+        dry_run: bool,
+    ) -> Result<ActionReceipt, RuntimeError> {
         let o = self.checked(expected_rev)?;
-        if slot_index >= self.slots.len() || operator_name.trim().is_empty() {
-            return Err(RuntimeError::UnresolvedTarget(format!(
-                "slot {slot_index}: {operator_name}"
-            )));
+        if bindings.is_empty() {
+            return Err(RuntimeError::UnresolvedTarget(
+                "bindings must not be empty".into(),
+            ));
         }
+        let mut seen_slots = std::collections::BTreeSet::new();
+        let mut seen_names = std::collections::BTreeSet::new();
+        for (slot_index, operator_name) in bindings {
+            let trimmed = operator_name.trim();
+            if *slot_index >= self.slots.len() || trimmed.is_empty() {
+                return Err(RuntimeError::UnresolvedTarget(format!(
+                    "slot {slot_index}: {operator_name}"
+                )));
+            }
+            if !seen_slots.insert(*slot_index) {
+                return Err(RuntimeError::UnresolvedTarget(format!(
+                    "duplicate slot_index {slot_index}"
+                )));
+            }
+            if !seen_names.insert(trimmed.to_owned()) {
+                return Err(RuntimeError::UnresolvedTarget(format!(
+                    "duplicate operator_name {trimmed}"
+                )));
+            }
+        }
+        let mut next_roster = self.roster.clone();
+        for (slot_index, operator_name) in bindings {
+            next_roster.bind_slot(*slot_index, operator_name.trim().to_owned());
+        }
+        let next_slots = next_roster.slots(
+            &o.frame,
+            self.config.ui_scaler,
+            o.visible_slot_count(self.config.slot_count),
+        )?;
         if dry_run {
             return self.finish(&o, true, vec![], None);
         }
-        self.roster.bind_slot(slot_index, operator_name);
-        self.slot_frame = None;
+        self.roster = next_roster;
+        self.slots = next_slots;
+        self.slot_frame = Some(o.sample.frame_id);
         self.control.host = Default::default();
         self.finish(&o, false, vec![], None)
     }
@@ -643,7 +702,13 @@ impl<C: ClockBackend, I: InputBackend> AgentSession<C, I> {
                         .name
                         .as_deref()
                         .expect("prepared deployment has a resolved identity");
-                    self.roster.deploy(name.into(), tile)?;
+                    self.roster.deploy_with_meta(
+                        name.into(),
+                        tile,
+                        spec.direction.unwrap_or(Direction::None),
+                        confirmed.sample.elapsed_frames,
+                        DeploymentSource::Live,
+                    )?;
                     if !self.trace.opers.iter().any(|op| op.name == name)
                         && !self.trace.plan.deferred_targets.iter().any(|n| n == name)
                     {

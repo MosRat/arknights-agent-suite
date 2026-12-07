@@ -60,15 +60,15 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
     tool!(
         "observe_state",
-        "Read one clock sample, field roster, slot bindings and revision.",
+        "Read one clock sample, field roster, slot bindings, revision and deterministic summary. Supports compact mode and since_rev conditional polling.",
         true,
         &[],
-        &[],
+        &["detail", "since_rev"],
         &[]
     ),
     tool!(
         "observe_screen",
-        "Read a state snapshot and PNG of the same capture. Optionally save the PNG to a server-side path.",
+        "Read a state snapshot and PNG of the same capture. Optionally overlay deployed/preview operator ranges and facing arrows, or save PNG to disk.",
         false,
         &[],
         &[
@@ -76,7 +76,9 @@ pub(crate) const TOOLS: &[Tool] = &[
             "view_mode",
             "max_width",
             "save_path",
-            "include_image"
+            "include_image",
+            "show_ranges",
+            "preview_deploy"
         ],
         &[]
     ),
@@ -144,6 +146,7 @@ pub(crate) const TOOLS: &[Tool] = &[
             "level",
             "skill_level",
             "skill_index",
+            "use_profile",
             "top_k",
             "gamedata_dir",
             "data_dir"
@@ -155,7 +158,14 @@ pub(crate) const TOOLS: &[Tool] = &[
         "Inspect operator stats, talents and skills. Range offsets use top-left [x,y]. Rotate Right [dx,dy] to Up [dy,-dx], Down [-dy,dx], Left [-dx,-dy].",
         true,
         &["operator"],
-        &["elite", "level", "skill_level", "gamedata_dir", "data_dir"],
+        &[
+            "elite",
+            "level",
+            "skill_level",
+            "use_profile",
+            "gamedata_dir",
+            "data_dir"
+        ],
         &[]
     ),
     tool!(
@@ -180,6 +190,36 @@ pub(crate) const TOOLS: &[Tool] = &[
         false,
         &["slot_index", "operator_name", "expected_rev"],
         &["dry_run"],
+        &[]
+    ),
+    tool!(
+        "squad_bind_batch",
+        "Atomically bind multiple zero-based deployment slots in one revision, either explicitly or from a named squad preset.",
+        false,
+        &["expected_rev"],
+        &["dry_run"],
+        &["bindings", "squad_name"]
+    ),
+    tool!(
+        "squad_profile_get",
+        "Read the player's saved operator investment and named squad preset profile (works offline without attachment).",
+        true,
+        &[],
+        &["squad_name", "operator"],
+        &[]
+    ),
+    tool!(
+        "squad_profile_update",
+        "Update or delete operator investments and named squad presets in the player profile file.",
+        false,
+        &[],
+        &[
+            "operators",
+            "squads",
+            "delete_operators",
+            "delete_squads",
+            "dry_run"
+        ],
         &[]
     ),
     tool!(
@@ -308,7 +348,54 @@ fn property(tool: &str, key: &str) -> Value {
         "skill_level" => {
             json!({"type":"integer","minimum":1,"maximum":10,"default":10,"description":"Skill level (1..7, 8=M1, 9=M2, 10=M3)."})
         }
+        "detail" if tool == "observe_state" => {
+            json!({"type":"string","enum":["full","compact"],"default":"full","description":"Return full snapshot or compact summary with slim slot/deployment rows."})
+        }
         "detail" => json!({"type":"string","enum":["full","summary"],"default":"full"}),
+        "since_rev" => {
+            json!({"type":"integer","minimum":0,"description":"Return unchanged:true if current state_rev matches this revision."})
+        }
+        "show_ranges" | "use_profile" => json!({"type":"boolean","default":false}),
+        "preview_deploy" => json!({
+            "type": "object",
+            "required": ["operator_name", "tile", "direction"],
+            "additionalProperties": false,
+            "properties": {
+                "operator_name": {"type": "string", "minLength": 1},
+                "tile": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                "direction": {"type": "string", "enum": ["Up", "Down", "Left", "Right"]},
+                "skill_index": {"type": "integer", "minimum": 1, "maximum": 3}
+            },
+            "description": "Hypothetical placement to overlay on the screenshot before deploying."
+        }),
+        "squad_name" => {
+            json!({"type":"string","minLength":1,"description":"Named squad preset key in the player profile."})
+        }
+        "bindings" => json!({
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "required": ["slot_index", "operator_name"],
+                "additionalProperties": false,
+                "properties": {
+                    "slot_index": {"type": "integer", "minimum": 0},
+                    "operator_name": {"type": "string", "minLength": 1}
+                }
+            }
+        }),
+        "operators" => json!({
+            "type": "object",
+            "description": "Map of operator name to {elite?, level?, skill_index?, skill_level?}."
+        }),
+        "squads" => json!({
+            "type": "object",
+            "description": "Map of squad name to [{slot_index, operator_name}]."
+        }),
+        "delete_operators" | "delete_squads" => json!({
+            "type": "array",
+            "items": {"type": "string", "minLength": 1}
+        }),
         "include_terrain" => json!({"type":"boolean","default":false}),
         "route_index" => json!({"type":"integer","minimum":0}),
         "skill_index" => json!({"type":"integer","minimum":1,"maximum":3}),
@@ -446,6 +533,13 @@ impl Tool {
                             .is_none_or(|opts| opts.contains(value))
                 }
                 None if key == "plan_json" => value.is_object() || value.is_string(),
+                Some("array") if key == "bindings" => validate_bindings_array(value),
+                Some("array") if matches!(key.as_str(), "delete_operators" | "delete_squads") => {
+                    value.as_array().is_some_and(|arr| {
+                        arr.iter()
+                            .all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                    })
+                }
                 Some("array")
                     if key == "start_button" || (key == "point" && args["coords"] != "pixels") =>
                 {
@@ -453,6 +547,9 @@ impl Tool {
                         .is_ok_and(|p| p.iter().all(|v| (0.0..=1.0).contains(v)))
                 }
                 Some("array") => serde_json::from_value::<[i32; 2]>(value.clone()).is_ok(),
+                Some("object") if key == "preview_deploy" => validate_preview_deploy(value),
+                Some("object") if key == "operators" => validate_profile_operators(value),
+                Some("object") if key == "squads" => validate_profile_squads(value),
                 Some("boolean") => value.is_boolean(),
                 Some("integer") => value.as_u64().is_some_and(|n| {
                     n >= schema["minimum"].as_u64().unwrap_or(0)
@@ -483,4 +580,82 @@ pub(crate) fn lookup(name: &str) -> Result<&'static Tool, ToolError> {
             "Use tools/list.",
         )
     })
+}
+
+fn validate_bindings_array(value: &Value) -> bool {
+    let Some(arr) = value.as_array() else {
+        return false;
+    };
+    if arr.is_empty() {
+        return false;
+    }
+    arr.iter().all(|item| {
+        let Some(obj) = item.as_object() else {
+            return false;
+        };
+        obj.len() == 2
+            && obj.get("slot_index").and_then(Value::as_u64).is_some()
+            && obj
+                .get("operator_name")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+    })
+}
+
+fn validate_preview_deploy(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if !obj.keys().all(|k| {
+        matches!(
+            k.as_str(),
+            "operator_name" | "tile" | "direction" | "skill_index"
+        )
+    }) {
+        return false;
+    }
+    let name_ok = obj
+        .get("operator_name")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let tile_ok = obj
+        .get("tile")
+        .is_some_and(|t| serde_json::from_value::<[i32; 2]>(t.clone()).is_ok());
+    let dir_ok = obj
+        .get("direction")
+        .and_then(Value::as_str)
+        .is_some_and(|d| matches!(d, "Up" | "Down" | "Left" | "Right"));
+    let skill_ok = obj
+        .get("skill_index")
+        .is_none_or(|s| s.as_u64().is_some_and(|n| (1..=3).contains(&n)));
+    name_ok && tile_ok && dir_ok && skill_ok
+}
+
+fn validate_profile_operators(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    map.iter().all(|(name, spec)| {
+        if name.trim().is_empty() {
+            return false;
+        }
+        let Some(obj) = spec.as_object() else {
+            return false;
+        };
+        obj.iter().all(|(k, v)| match k.as_str() {
+            "elite" => v.as_u64().is_some_and(|n| n <= 2),
+            "level" => v.as_u64().is_some_and(|n| (1..=90).contains(&n)),
+            "skill_index" => v.as_u64().is_some_and(|n| (1..=3).contains(&n)),
+            "skill_level" => v.as_u64().is_some_and(|n| (1..=10).contains(&n)),
+            _ => false,
+        })
+    })
+}
+
+fn validate_profile_squads(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    map.iter()
+        .all(|(name, list)| !name.trim().is_empty() && validate_bindings_array(list))
 }

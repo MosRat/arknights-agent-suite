@@ -13,7 +13,7 @@
 ## 核心特性
 
 - **单流捕获与逻辑帧时钟**：基于 Windows Graphics Capture（WGC）与内嵌 `fp24` 费用条分析，在同一帧画面上同步提供战斗态、逻辑帧与 3D 地图投影。
-- **25 个 MCP 工具 + 4 个资源**：原生支持 `stdio`、回环 Streamable HTTP（`--http`，强制 Bearer Token 与防 CSRF/DNS 重绑定）及 `--proxy` 桥接，实现**一次 UAC 提权、多客户端常驻复用**与跨连接并发急停（`session_abort`），并内置离线关卡/干员/敌人情报查询（`intel_stage`、`intel_coverage`、`intel_operator`、`intel_enemy`、`intel_search`）与 `arknights://stage/intel` 资源。 [智能体操作手册](docs/AGENT_PLAYBOOK.md)
+- **28 个 MCP 工具 + 4 个资源**：原生支持 `stdio`、回环 Streamable HTTP（`--http`，强制 Bearer Token 与防 CSRF/DNS 重绑定）及 `--proxy` 桥接，实现**一次 UAC 提权、多客户端常驻复用**与跨连接并发急停（`session_abort`）；内置离线情报查询（`intel_stage`、`intel_coverage`、`intel_operator`、`intel_enemy`、`intel_search`）、干员攻击范围与待部署预览叠加层、紧凑/增量状态观测、玩家编队档案与原子批量绑定（`squad_profile_*`、`squad_bind_batch`），并附带标准可安装 [Agent Skill](skills/arknights-mcp/SKILL.md)。
 - **关外导航到战内复刻闭环**：支持无关卡附着、`ui_grid` 归一化网格、`ui_click`、`session_set_stage`、`stage_enter`、`stage_restart` 与 `plan_replay` 逐动作复刻报告。
 - **Win32 左上角跟随浮窗（HUD）**：纯 Win32 透明鼠标穿透浮窗，不抢前台焦点、不遮挡点击命中、不污染 WGC 单窗口抓图，实时显示运行模式、关卡、帧号与最近 8 次调用日志。
 - **独立 MIT 地图包 + MAA 兼容**：每周自动打包上游 MIT 地图数据为约 **247 KiB** 单文件压缩包，一行命令 `sync-data` 同步；同时也完全兼容本机已有 MAA `resource/` 目录。
@@ -71,7 +71,7 @@ Start-Process -Verb RunAs -FilePath $exe -ArgumentList "--http 127.0.0.1:2607 --
 | `arknights-observe` | WGC 截屏、`fp24` 帧时钟、单文件 MIT 地图包 / 筛选情报包 / MAA 目录加载、3D 投影与网格 PNG |
 | `arknights-plan` | 解析与静态校验 `frame_exact` 配置（兼容 MAA Copilot 扩展字段），从 Trace 提炼计划 |
 | `arknights-runtime` | 管理会话修订号、场上账本、确认屏障、1 倍速锁帧、关外导航、重开与复刻报告 |
-| `arknights-mcp` | 暴露 25 个工具与 4 个资源，提供 stdio / 回环 HTTP / proxy、Win32 HUD、审计与 `pack-data`/`sync-data`、`pack-intel`/`sync-intel` |
+| `arknights-mcp` | 暴露 28 个工具与 4 个资源，提供 stdio / 回环 HTTP / proxy、Win32 HUD、审计、玩家编队档案与 `pack-data`/`sync-data`、`pack-intel`/`sync-intel` |
 
 ---
 

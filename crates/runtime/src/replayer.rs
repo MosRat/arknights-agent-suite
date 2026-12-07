@@ -1,11 +1,11 @@
 use crate::{
-    AgentSession, ClockBackend, DeployTarget, FieldRoster, InputBackend, RuntimeError, UnitTarget,
-    barrier::ensure_paused_barrier,
+    AgentSession, ClockBackend, DeployTarget, DeploymentSource, FieldRoster, InputBackend,
+    RuntimeError, UnitTarget, barrier::ensure_paused_barrier,
 };
 use arknights_observe::{clock::ClockSample, overlay::annotated_png, projection::ViewMode};
 use arknights_plan::{
-    ActionReplayResult, ActionSpec, ActionType, CompiledAction, CompiledPlan, FailureContext,
-    Outcome, ReplayReport, ReplayStatus, TraceEntry, TraceStatus,
+    ActionReplayResult, ActionSpec, ActionType, CompiledAction, CompiledPlan, Direction,
+    FailureContext, Outcome, ReplayReport, ReplayStatus, TraceEntry, TraceStatus,
 };
 use serde_json::{Value, json};
 use std::{
@@ -56,13 +56,21 @@ fn unit(a: &ActionSpec) -> Result<UnitTarget, RuntimeError> {
         None => Ok(UnitTarget::Name(name(a)?.to_owned())),
     }
 }
-fn apply_field(roster: &mut FieldRoster, a: &ActionSpec) -> Result<(), RuntimeError> {
-    match a.action_type {
-        ActionType::Deploy => roster.deploy(name(a)?.into(), location(a)?)?,
+fn apply_field(roster: &mut FieldRoster, a: &CompiledAction) -> Result<(), RuntimeError> {
+    let spec = &a.action;
+    match spec.action_type {
+        ActionType::Deploy => roster.deploy_with_meta(
+            name(spec)?.into(),
+            location(spec)?,
+            spec.direction.unwrap_or(Direction::None),
+            a.frame,
+            DeploymentSource::ReplayPrefix,
+        )?,
         ActionType::Retreat => {
-            let pos = roster.tile(&unit(a)?)?;
+            let pos = roster.tile(&unit(spec)?)?;
             if roster.occupant(pos).is_none()
-                || a.name
+                || spec
+                    .name
                     .as_deref()
                     .is_some_and(|n| roster.occupant(pos) != Some(n))
             {
@@ -163,7 +171,7 @@ impl<'a, C: ClockBackend, I: InputBackend> ReplayRunner<'a, C, I> {
             roster.clear_field();
             for a in &plan.actions[..prefix] {
                 self.session.control.check_abort()?;
-                apply_field(&mut roster, &a.action)?;
+                apply_field(&mut roster, a)?;
                 report
                     .action_results
                     .push(row(a, ReplayStatus::SkippedByContinuation));
@@ -294,7 +302,7 @@ impl<'a, C: ClockBackend, I: InputBackend> ReplayRunner<'a, C, I> {
             }
         };
         if dry {
-            apply_field(&mut s.roster, spec)?;
+            apply_field(&mut s.roster, a)?;
         }
         Ok(receipt.confirmed_frame)
     }

@@ -13,7 +13,7 @@ An **MIT-licensed Rust toolkit and MCP server** for the Windows PC client of *Ar
 ## Key Features
 
 - **Single-Stream Capture & Logical Frame Clock**: Combines Windows Graphics Capture (WGC) with embedded `fp24` cost-bar analysis to provide battle state, logical frame counters, and 3D tile projection from a single frame stream.
-- **25 MCP Tools & 4 Resources**: Supports `stdio`, loopback Streamable HTTP (`--http`, with mandatory Bearer token auth and anti-CSRF/DNS-rebinding guards), and `--proxy` bridging — enabling **one UAC elevation shared across multiple clients** plus concurrent `session_abort`. Includes offline static intelligence tools (`intel_stage`, `intel_coverage`, `intel_operator`, `intel_enemy`, `intel_search`) and `arknights://stage/intel`. [Agent playbook](docs/AGENT_PLAYBOOK.md)
+- **28 MCP Tools & 4 Resources**: Supports `stdio`, loopback Streamable HTTP (`--http`, with mandatory Bearer token auth and anti-CSRF/DNS-rebinding guards), and `--proxy` bridging — enabling **one UAC elevation shared across multiple clients** plus concurrent `session_abort`. Includes offline static intelligence tools (`intel_stage`, `intel_coverage`, `intel_operator`, `intel_enemy`, `intel_search`), range/preview screenshot overlays, compact/conditional state polling, player squad profiles (`squad_profile_get`/`squad_profile_update`) with atomic batch binding (`squad_bind_batch`), and an installable [Agent Skill](skills/arknights-mcp/SKILL.md).
 - **Menu-to-Battle Workflow**: Attach without a preset stage, inspect normalized `ui_grid` overlays, click menus with `ui_click`, load stages dynamically via `session_set_stage`, enter battle with `stage_enter`, restart with `stage_restart`, and verify replays via structured `ReplayReport`.
 - **Click-Through Win32 Game HUD**: Lightweight translucent overlay pinned to the top-left of the game window. Does not steal focus, passes mouse/touch clicks through, stays excluded from per-window WGC capture, and displays live status plus the latest 8 tool calls.
 - **Standalone MIT Map Data + MAA Compatible**: Weekly automated packaging of upstream MIT map data into a compact ~247 KiB gzipped bundle (`sync-data`), while remaining fully compatible with an existing local MAA `resource/` directory.
@@ -71,7 +71,7 @@ See [MCP Usage Guide](docs/MCP_USAGE.md) for client configuration snippets, tool
 | `arknights-observe` | WGC capture, `fp24` frame clock, standalone MIT stage packs / filtered intel packs / MAA resources, 3D tile projection, overlay PNGs |
 | `arknights-plan` | `frame_exact` plan parser, static linter (MAA Copilot compatible), trace distillation, replay report types |
 | `arknights-runtime` | Revision tracking, field roster, confirmation barriers, 1× frame stepper, menu navigation, restart & replay |
-| `arknights-mcp` | 25 MCP tools & 4 resources over stdio / loopback HTTP / proxy, Win32 HUD, JSONL audit, `pack-data`/`sync-data` & `pack-intel`/`sync-intel` |
+| `arknights-mcp` | 28 MCP tools & 4 resources over stdio / loopback HTTP / proxy, Win32 HUD, JSONL audit, player squad profiles, `pack-data`/`sync-data` & `pack-intel`/`sync-intel` |
 
 ---
 
